@@ -1,0 +1,16 @@
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\bin\Debug\net10.0\ITProjectIntelligence.Application.deps.json
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\bin\Debug\net10.0\ITProjectIntelligence.Application.dll
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\bin\Debug\net10.0\ITProjectIntelligence.Application.pdb
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\bin\Debug\net10.0\ITProjectIntelligence.Domain.dll
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\bin\Debug\net10.0\ITProjectIntelligence.Domain.pdb
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.csproj.AssemblyReference.cache
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.GeneratedMSBuildEditorConfig.editorconfig
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.AssemblyInfoInputs.cache
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.AssemblyInfo.cs
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.csproj.CoreCompileInputs.cache
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.sourcelink.json
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjec.3EDC7D37.Up2Date
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.dll
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\refint\ITProjectIntelligence.Application.dll
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ITProjectIntelligence.Application.pdb
+D:\Source\Agri\IT-Project-Intelligence-Copilot\src\ITProjectIntelligence.Application\obj\Debug\net10.0\ref\ITProjectIntelligence.Application.dll
