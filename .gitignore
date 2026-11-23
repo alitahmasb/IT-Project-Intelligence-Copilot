@@ -17,7 +17,9 @@ artifacts/
 TestResults/
 
 # NuGet
+*.run-gemini.cmd
 *.nupkg
 *.snupkg
 **/packages/*
 !**/packages/build/
+
