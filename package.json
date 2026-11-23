@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "bun --watch backend/server.ts",
     "start": "bun backend/server.ts",
+    "build": "tsc --noEmit",
+    "lint": "tsc --noEmit",
     "check": "tsc --noEmit"
   },
   "devDependencies": {
