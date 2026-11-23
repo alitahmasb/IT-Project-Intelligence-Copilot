@@ -2,32 +2,18 @@
 
 ## Repository baseline
 
-The repository contains a documentation set and a minimal Bun preview backend at the root package boundary. The preview is only a health-check process for Bun-based runners; it does not implement the product API or connect to product services. The target product stack remains .NET Core and Python per ADR-002/ADR-004. No .NET/Python application, SQL Server setup, or repository CI test suite exists yet.
+The repository currently contains a minimal root `README.md` and this documentation set. It has no application source, dependency manifests, SDK pin, build/test scripts, database setup or CI check to run. Therefore, do not claim a code environment is ready or invent setup commands. The first implementation task must approve and add the stack/toolchain, repository scripts, local configuration pattern and SQL Server test strategy.
 
-## Bun preview backend
+## Setup checklist (once implementation stack is approved)
 
-Requirements: Bun 1.x; `bun install` installs only development-time type-checking dependencies, and no credentials are needed. From the repository root run:
-
-```sh
-bun install
-bun run check
-bun run dev
-```
-
-`bun run start` starts without watch mode. The service listens on `PORT` (default `3000`) and exposes `GET /health`. Configure the Google AI Studio backend root directory as the repository root. See [`backend/README.md`](../../backend/README.md).
-
-This bootstrap does not satisfy product API, authentication, persistence or AI integration requirements. Those require an approved implementation slice and must follow the architecture and security decisions.
-
-## Product stack setup (after implementation stack is approved)
-
-1. Install the exact approved .NET Core/.NET SDK, React/Node package manager and Python runtime used by the product implementation; record pinned versions in repository-native manifests.
+1. Install the exact approved .NET Core/.NET SDK, React/Node package manager and Python runtime used by the implementation; record pinned versions in repository-native manifests.
 2. Clone and create a feature branch from the selected base; never commit directly to a protected branch.
 3. Configure local-only secrets through the approved secret mechanism; use placeholders in example files and never commit credentials.
 4. Provision only approved local/test dependencies and an isolated SQL Server test database. Do not connect test tooling to production data.
 5. Restore dependencies using committed lockfiles where supported; run repository-provided format, lint, test and build commands.
 6. Document commands and expected results in the applicable service README after the first executable scaffold exists.
 
-Exact product-service commands, ports, topology and environment variable names remain open until the stack is approved.
+Exact commands, ports, service topology and environment variable names remain open until the stack is approved.
 
 ## Branching and change hygiene
 
@@ -73,6 +59,6 @@ Stop before production-impacting work if any of the following is unresolved:
 
 Use fake identities, synthetic data and mocked providers only for isolated tests; label them as test fixtures.
 
-## Current validation baseline
+## Current validation for docs-only repository
 
-The Bun preview supports `bun install`, `bun run check`, and a live `GET /health` check. No product formatter, test runner, .NET/Python build, database test fixture, or CI check is configured. For documentation changes, validate Markdown links and references and inspect `git diff --check`; add reproducible product commands once the corresponding stack is approved.
+No repository-defined formatter, test runner or build exists. For docs-only changes, validate Markdown links and references, inspect `git diff --check`, review the diff/status, and ensure the requested docs exist. Once code tooling is introduced, add reproducible scripts and update this section rather than relying on undocumented local commands.
