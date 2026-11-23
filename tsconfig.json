@@ -1,13 +1,18 @@
 {
   "compilerOptions": {
-    "lib": ["ESNext", "DOM"],
-    "module": "Preserve",
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
     "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "strict": true,
-    "target": "ESNext",
-    "types": ["bun"]
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "esModuleInterop": true,
+    "types": ["node"]
   },
-  "include": ["backend/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "server.ts", "vite.config.ts"]
 }
