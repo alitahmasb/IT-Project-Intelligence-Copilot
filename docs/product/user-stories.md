@@ -99,7 +99,7 @@ Stories express intended outcomes. Acceptance criteria are testable behavioral b
 **US-12.1 — Export project intelligence.** As an authorized user, I can generate Word, PDF, Excel, PowerPoint, Architecture Diagram, Flow Diagram, Blueprint, Dashboard, Executive Summary, Comparative Report, Diagram and Timeline outputs.
 
 - Export content preserves source citations, access scope and generation time.
-- Output format availability and template ownership are explicit; no unsupported format is represented as generated. The required product outputs are Word, PDF, Excel, PowerPoint, Architecture Diagram, Flow Diagram, Blueprint, Dashboard, Executive Summary and Comparative Report.
+- Output format availability and template ownership are explicit; no unsupported format is represented as generated. The required product outputs are Word, PDF, Excel, PowerPoint, Architecture Diagram, Flow Diagram, Blueprint, Dashboard, Executive Summary and Comparative Report. SUB-12 additionally specifies Diagram and Timeline outputs.
 
 ## EPIC-13 — Background AI Engine (SUB-13)
 
