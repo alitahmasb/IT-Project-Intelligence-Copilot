@@ -4,7 +4,7 @@
 - **پروژه:** IT Project Intelligence Copilot
 - **نسخه سند:** 0.3
 - **تاریخ:** 2026-11-22
-- **وضعیت:** پیش‌نویس اصلاح‌شده؛ نیازمند تأیید Project Owner
+- **وضعیت:** نسخه بازنگری‌شده پس از Independent Review؛ نیازمند تأیید نهایی Project Owner
 
 ---
 
@@ -90,9 +90,9 @@
 - **PR creation/update:** باید در Task مجاز شده باشد و به‌هیچ‌وجه مجوز Merge نیست.
 - **Merge:** فقط با Approval مستقل و جاری Project Owner، پس از Owner Acceptance و برای شاخه مبدأ/مقصد و Diff مشخص.
 - **Release/Deployment:** فقط با Approval مستقل Project Owner، مجری مشخص و برنامه انتشار/بازگشت.
-- **Push مستقیم به main:** ممنوع است مگر مجوز اضطراری صریح و ثبت‌شده که ضرورت، محدوده، مجری و وضعیت دور زدن یا عدم دور زدن PR را مشخص کند.
+- **Push مستقیم به `main`:** به‌طور معمول ممنوع است. فقط در وضعیت اضطراری و با تصمیم استثنایی و ثبت‌شده Project Owner مجاز است. Approval باید صریحاً ضرورت، تغییر دقیق، مجری، شاخه/Commit، دلیل و وضعیت دور زدن یا عدم دور زدن PR، بازبینی و Verification پس از اقدام را مشخص کند. سکوت Approval به معنی اجازه دور زدن PR نیست. این قاعده با §6.9 سند `01-project-governance.md` یکسان است.
 
-هر Approval باید حداقل شامل Approval ID، صادرکننده، زمان، Task ID، مخزن، عملیات، شاخه مبدأ/مقصد، محدوده Commit یا Diff، مجری، انقضا/شرط پایان اعتبار، وضعیت لغو و پیوند شواهد باشد. مجوزها به Task دیگر منتقل نمی‌شوند و با تغییر اساسی دامنه یا Diff باید بازبینی شوند.
+هر Approval باید حداقل شامل فیلدهای §2.3 سند `01-project-governance.md` باشد: Approval ID یکتا، صادرکننده/تأییدکننده و زمان، Task ID و مخزن، عملیات و هدف، شاخه مبدأ/مقصد، محدوده فایل/Commit/Diff، مجری، انقضا یا شرط پایان اعتبار، وضعیت لغو/جایگزینی و پیوند شواهد اجرا و نتیجه. اگر فیلدی کاربرد ندارد، `Not Applicable` همراه دلیل ثبت شود؛ حذف بی‌توضیح فیلد مجاز نیست. مجوزها به Task دیگر منتقل نمی‌شوند و با تغییر اساسی دامنه، Diff، شاخه یا مجری باید دوباره تأیید شوند.
 
 ## 5. استاندارد کدنویسی و مستندسازی
 
@@ -154,9 +154,11 @@
 - بازبین و نوع بازبینی: Conformance یا Independent
 - مشارکت قبلی بازبین در پیاده‌سازی یا مشاوره مؤثر
 - تعارض منافع احتمالی و احراز استقلال
-- یافته‌های باز و وضعیت Blocking/Non-Blocking
+- یافته‌های باز Independent Review با Finding ID، شدت (`Blocker`/`Major`/`Minor`)، وضعیت، مسئول، موعد و شواهد رفع/پاسخ
+- نتیجه Independent Review یا وضعیت `Independent Review Not Available`
+- در صورت نبود بازبین: رکورد Owner Risk Acceptance شامل دلیل عدم دسترسی، تلاش‌ها، ریسک‌ها، کنترل‌های جبرانی، دامنه، مسئول/موعد، انقضا و Approval ID
 - Owner Acceptance و استثناهای معیارمحور، در صورت وجود
-- Approval ID، صادرکننده، زمان، دامنه و انقضای هر مجوز Git
+- Approval ID و تمام فیلدهای الزامی رکورد مطابق §2.3 سند `01-project-governance.md`؛ پیوند مستقیم به رکورد و شواهد
 - Merge Executor و Release Executor
 - پیوند شواهد صدور مجوز و نتیجه اجرای عملیات
 
@@ -187,12 +189,17 @@
 9. آزمون و شواهد
 10. ریسک و اثر جانبی
 
+هر یافته باید Finding ID، محل (فایل/بخش/خط در صورت امکان)، شرح قابل اقدام، شدت، شواهد، مسئول پاسخ و وضعیت داشته باشد. شدت‌ها:
+- `Blocker`: خطر یا نقصی که پذیرش/ادغام را متوقف می‌کند. تا رفع و تأیید مجدد توسط بازبین مستقل یا بازبین مستقل جایگزین، باز می‌ماند. پذیرش ریسک Project Owner این یافته را قابل چشم‌پوشی نمی‌کند.
+- `Major`: نقص مهم؛ باید اصلاح شود یا Project Owner پیش از Owner Acceptance ریسک آن را به‌صورت رسمی و با دلیل، اثر، کنترل جبرانی، مسئول و موعد بپذیرد. پس از ثبت این disposition، بازبین مستقل می‌تواند نتیجه جاری را به `Approved with Follow-ups` تغییر دهد و پذیرش ریسک مالک را صرفاً به‌عنوان وضعیت ثبت کند؛ بازبین مالک ریسک نیست.
+- `Minor`: مورد غیرمسدودکننده که می‌تواند به‌صورت Follow-up با مسئول و موعد ثبت شود.
+
 نتیجه:
-- **Approved:** یافته مسدودکننده وجود ندارد.
-- **Approved with Follow-ups:** فقط موارد غیرمسدودکننده باقی است.
-- **Changes Required:** اصلاح پیش از پذیرش لازم است.
-- **Blocked:** وابسته به تصمیم یا پیش‌نیاز حل‌نشده.
-- **Independent Review Not Available:** بازبینی مستقل انجام نشده؛ این وضعیت تأیید محسوب نمی‌شود.
+- **Approved:** هیچ یافته باز Blocker یا Major وجود ندارد و هیچ اصلاح یا disposition بازی باقی نیست.
+- **Approved with Follow-ups:** هیچ Blocker باز وجود ندارد؛ فقط Minor و/یا Major دارای پذیرش ریسک رسمی Project Owner با مسئول و موعد باقی است.
+- **Changes Required:** دست‌کم یک اصلاح لازم یا یافته Blocker/Major بدون disposition معتبر وجود دارد؛ تا بازبینی مجدد و تغییر نتیجه جاری، Owner Acceptance و Merge ممنوع است.
+- **Blocked:** وابسته به تصمیم یا پیش‌نیاز حل‌نشده است؛ از جمله اختلاف حل‌نشده درباره یافته Blocker. این وضعیت نیز Owner Acceptance و Merge را متوقف می‌کند.
+- **Independent Review Not Available:** بازبینی مستقل انجام نشده؛ این وضعیت تأیید محسوب نمی‌شود و فقط با معافیت محدود و رکورد Owner Risk Acceptance طبق §2.2 سند `01-project-governance.md` می‌توان مسیر را ادامه داد.
 
 بازبینی‌کننده نباید تغییر خود یا تغییری را که در طراحی/تصمیم فنی آن مشارکت مؤثر داشته، تأیید مستقل کند. Conformance Review توسط ChatGPT، حتی در صورت تأیید، جای Independent Review را نمی‌گیرد. نتیجه منفی Independent Review را نمی‌توان با Conformance Review خنثی کرد.
 
@@ -200,7 +207,10 @@
 - فقط Project Owner می‌تواند وضعیت `Owner Accepted` را ثبت کند.
 - وجود حتی یک معیار `Blocking` با وضعیت `Fail` یا `Not Tested` مانع Owner Acceptance است؛ مگر آنکه Project Owner استثنای صریح و Criterion-specific ثبت کند.
 - استثنا باید شامل Criterion ID، وضعیت واقعی، دلیل پذیرش ریسک، اثر/محدودیت، مسئول پیگیری و موعد باشد. استثنا نتیجه آزمون را Pass نمی‌کند.
-- معیارهای Non-Blocking باز باید همراه مسئول و موعد پیگیری ثبت شوند.
+- نتیجه جاری Independent Review با وضعیت `Changes Required` یا `Blocked` مانع Owner Acceptance و Merge است؛ تا بازبینی مجدد و ثبت نتیجه مجاز بعدی، این مانع برقرار می‌ماند.
+- وجود هر یافته Independent Review با شدت `Blocker` در وضعیت باز مانع Owner Acceptance و Merge است و با پذیرش ریسک مالک قابل لغو نیست. رفع باید با شواهد ثبت و توسط بازبین مستقل یا بازبین مستقل جایگزین تأیید شود. اختلاف حل‌نشده درباره Blocker، Task را `Blocked` نگه می‌دارد.
+- یافته `Major` فقط پس از پذیرش رسمی ریسک توسط Project Owner، شامل دلیل، اثر، کنترل جبرانی، مسئول و موعد، و ثبت disposition در گزارش بازبینی قابل عبور است. بازبین مستقل می‌تواند پس از مشاهده رکورد، نتیجه جاری را به `Approved with Follow-ups` تغییر دهد؛ این کار تأیید ریسک توسط بازبین نیست. یافته `Minor` باید با مسئول و موعد ثبت شود.
+- اگر Independent Review در دسترس نباشد، Owner Acceptance فقط پس از ثبت رکورد Owner Risk Acceptance مطابق §2.2 سند `01-project-governance.md` مجاز است؛ برای تغییرات پرریسک یا مؤثر بر امنیت، مجوز دسترسی، محرمانگی، مهاجرت/یکپارچگی داده یا قراردادهای بیرونی، این معافیت مجاز نیست.
 - `Owner Accepted` نه مجوز Merge است، نه مجوز Release و نه تأیید Independent Review.
 
 ## 9. ممنوعیت‌های صریح
@@ -221,10 +231,13 @@
 - بستن Task در حالی که وضعیت Merge/Release/Verification لازم هنوز نامشخص یا ناموفق و حل‌نشده است
 - معرفی معیار Blocking با وضعیت Fail/Not Tested به‌عنوان Pass یا پنهان‌کردن استثنای مالک
 - معرفی بازبینی مشروط یا فاقد استقلال به‌عنوان Independent Review
+- تغییر اسناد حاکمیتی خارج از Task اختصاصی و بدون تأیید Project Owner و کنترل بازبینی مقرر در §10.1 سند `01-project-governance.md`
 
 ## 10. چرخه وضعیت Task
 
-`Proposed → Analyzed → Ready for Development → In Progress → Implemented → Verification → Conformance Review → Independent Review (when available) → Owner Accepted → Merge Authorized → Merged → Released (if applicable) → Post-Deployment Verified (if applicable) → Closed`
+`Proposed → Analyzed → Ready for Development → In Progress → Implemented → Verification → Conformance Review → (Independent Review: Approved / Approved with Follow-ups OR Independent Review Not Available + recorded Owner Risk Acceptance) → Owner Accepted → Merge Authorized → Merged → Released (if applicable) → Post-Deployment Verified (if applicable) → Closed`
+
+`Changes Required` یا `Blocked` در Independent Review مسیر عادی را متوقف می‌کند؛ Owner Acceptance و Merge تا تعیین تکلیف همه یافته‌های Blocker ممنوع است.
 
 وضعیت‌های جانبی:
 - `Changes Required`: بازگشت به اجرا برای اصلاح.
