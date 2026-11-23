@@ -4,6 +4,7 @@
 
 # Visual Studio
 .vs/
+.gemini/
 *.suo
 *.user
 *.userosscache
