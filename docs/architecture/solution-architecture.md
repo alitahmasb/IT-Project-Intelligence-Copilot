@@ -4,6 +4,8 @@
 
 This is the target architecture in the SPS, version 1.0. Specific deployments, product vendors, identity provider, vector database, LLM, message broker, graph store, hosting, and network topology are **not selected**. Suggested file/module names and contract identifiers below are proposals that require implementation review.
 
+The repository also contains a minimal Bun preview server (`backend/server.ts`) and root `package.json` for Bun-based preview runners. It only exposes `GET /health` and is not the product API; it does not change ADR-002 (.NET Core backend) or ADR-004 (Python AI Services).
+
 ## Logical architecture
 
 ```text

@@ -1,0 +1,14 @@
+{
+  "name": "it-project-intelligence-copilot-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch backend/server.ts",
+    "start": "bun backend/server.ts",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "5.9.3"
+  }
+}
