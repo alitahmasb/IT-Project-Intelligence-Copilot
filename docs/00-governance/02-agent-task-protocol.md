@@ -85,7 +85,7 @@
 
 مجوزها باید Task-scoped، قابل ردیابی و محدود به عملیات/دامنه مشخص باشند:
 
-- **Branch creation، File edit، Build/Test:** برای Task مصوب و در محدوده ثبت‌شده مجازند.
+- **Branch creation، File edit، Build/Test:** فقط در صورت وجود Task مصوب و مجوز Task-scoped معتبر با `Approval ID` صریح، و فقط برای مخزن، شاخه، محدوده فایل/تغییر و مجری ثبت‌شده در همان Approval مجازند. صرف تصویب Task یا تعیین File Scope بدون Approval ID هیچ‌یک از این عملیات را مجاز نمی‌کند.
 - **Commit و Push به شاخه کاری Task:** می‌توانند در خود Task به‌صورت مجوز پیشاپیش و محدود مجاز شوند؛ در غیر این صورت مجوز صریح لازم است.
 - **PR creation/update:** باید در Task مجاز شده باشد و به‌هیچ‌وجه مجوز Merge نیست.
 - **Merge:** فقط با Approval مستقل و جاری Project Owner، پس از Owner Acceptance و برای شاخه مبدأ/مقصد و Diff مشخص.
