@@ -1,0 +1,11 @@
+# GitHub Copilot instructions
+
+- Treat [`docs/product/vision-and-scope.md`](../docs/product/vision-and-scope.md) as the product scope and [`docs/architecture/solution-architecture.md`](../docs/architecture/solution-architecture.md) as the proposed technical boundary. The primary specification is reflected in the docs index.
+- The repository already contains application code, but it is a prototype with overlapping Express, .NET and Bun backend paths. Inspect the actual branch and code; do not assume it is docs-only or treat every existing implementation as approved.
+- Target architecture: React client; .NET Core authoritative API; SQL Server authoritative relational system of record; physically separate vector store (local PoC SQLite + sqlite-vec); Python AI services; Ollama local-first runtime. Do not substitute PostgreSQL/pgvector or require Gemini cloud APIs. Persian is the default locale and RTL; English is selectable and LTR.
+- Follow **plan -> implement -> test -> document -> handoff**. Make a bounded change, run the smallest relevant checks, update canonical docs, and report exact validation and unresolved blockers.
+- Preserve the named subsystems, entities, ADRs, phases, and NFR targets. Follow module ownership, API contracts, DTO/event names, and vertical slices in the architecture and backlog docs.
+- Enforce **Authorization First, Retrieval Second, LLM Third**. Resolve policy from SQL Server before vector retrieval; revalidate citations before returning them. Fail closed on policy or mandatory audit failures. Never default users to Executive/SystemAdmin or allow self-service role elevation.
+- Do not invent business facts, identity-provider behavior, credentials, tenant configuration, retention rules, or production infrastructure. Stop for input when these are required; use clearly identified test fixtures only in tests.
+- Keep current-phase scope and exclusions intact. Label unapproved implementation choices as proposals, and update related Markdown docs when approved behavior changes.
+- Reuse the existing Persian OCR/RAG/Python assets where suitable; consult the Python tool reuse matrix. Do not replace them with shallow placeholders. Preserve unrelated work. Verify changed files, internal links, and applicable tests before handoff. Do not merge or release without project-owner approval.
