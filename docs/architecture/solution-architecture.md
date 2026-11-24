@@ -2,7 +2,7 @@
 
 ## Status and architecture baseline
 
-This is the target architecture in the SPS, version 1.0. Specific deployments, product vendors, identity provider, vector database, LLM, message broker, graph store, hosting, and network topology are **not selected**. Suggested file/module names and contract identifiers below are proposals that require implementation review.
+This is the target architecture in SPS v1.0, clarified by ADR-011 and ADR-012. The current repository contains a prototype that does not yet conform; see the 2026-11-24 implementation conformance audit. Target stack: React client, .NET Core authoritative API, SQL Server relational system of record, physically separate vector store, Python AI/document-processing services, and local Ollama runtime for the offline-first PoC. Local vector PoC: a separate SQLite database with sqlite-vec. Production vector technology remains open pending representative scale, ACL, recovery and operations tests. PostgreSQL/pgvector is not an approved substitute.
 
 ## Logical architecture
 
@@ -41,7 +41,7 @@ The diagram preserves the SPS logical components. It does not imply that SQL Ser
 | Reporting Services | Executive, Project Health, Contract, Risk, Delay, Meeting and Comparative Analysis; SUB-10–12 | `src/modules/reporting/` (proposal) |
 | Smart Worklist | Missing metadata, unknown values and conflicts requiring human resolution | `src/modules/worklist/` (proposal) |
 | SQL Server | Primary relational system of record (ADR-001) | Schema/migrations owned by the relevant module (proposal) |
-| Vector DB / Embedding Model / LLM Orchestrator | Vector retrieval and model integration as described by ADR-005 | Product/vendor and persistence decisions remain open |
+| Separate Vector Store | Embeddings, chunk retrieval and index metadata; not authoritative for permissions or business facts | Python vector-store adapter; SQLite + sqlite-vec for local PoC |
 
 Each module owns its domain rules and persistence contract. Cross-module dependencies should use explicit application interfaces/DTOs and events; avoid direct table ownership by unrelated modules. These are boundary recommendations, not a commitment to microservices.
 
@@ -95,7 +95,7 @@ Proposed events: `ProjectCreated`, `ProjectMemberAssigned`, `ActionCreated`, `Ac
 - Design for idempotent file ingestion by SHA-256 and observable failures; scan scheduling, retention and retry policy require decisions.
 - Do not select sharding, cache, queue, graph database, orchestration platform, or cloud topology without workload/security decision.
 
-## ADR summary
+## Persistence ownership\n\nSQL Server owns business entities, identities, memberships, ACL metadata, document/version records, source-file hashes, processing jobs, approvals, reports, worklists and audit records. The separate vector store owns derived chunk/vector records and minimal retrieval metadata. Every vector record references stable SQL Server project/document/version/chunk identifiers.\n\nThe existing local_pdf_rag.py stores vectors as BLOBs and computes cosine similarity in Python; it is not yet a sqlite-vec implementation. Cross-store writes require idempotent indexing jobs, explicit index states, retries, reconciliation and revocation/deletion propagation.\n\n## ADR summary
 
 | ADR | Decision in SPS | Current interpretation |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ Proposed events: `ProjectCreated`, `ProjectMemberAssigned`, `ActionCreated`, `Ac
 | ADR-007 | Background AI | Background analysis capability. |
 | ADR-008 | Knowledge Graph | Project Knowledge Graph capability; storage/technology open. |
 | ADR-009 | RBAC + ABAC | Authorization policy combines roles and attributes; vocabulary and precedence require confirmation. |
-| ADR-010 | Hash-based deduplication | SHA-256 duplicate detection for files. |
+| ADR-010 | Hash-based deduplication | SHA-256 duplicate detection over original file bytes. |\n| ADR-011 | Separate relational/vector persistence | SQL Server + separate vector store; local PoC SQLite + sqlite-vec. |\n| ADR-012 | Local-first AI runtime | Ollama local default; Python service boundary; replaceable providers. |
 
 ## Open decisions and risks
 
