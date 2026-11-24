@@ -95,7 +95,13 @@ Proposed events: `ProjectCreated`, `ProjectMemberAssigned`, `ActionCreated`, `Ac
 - Design for idempotent file ingestion by SHA-256 and observable failures; scan scheduling, retention and retry policy require decisions.
 - Do not select sharding, cache, queue, graph database, orchestration platform, or cloud topology without workload/security decision.
 
-## Persistence ownership\n\nSQL Server owns business entities, identities, memberships, ACL metadata, document/version records, source-file hashes, processing jobs, approvals, reports, worklists and audit records. The separate vector store owns derived chunk/vector records and minimal retrieval metadata. Every vector record references stable SQL Server project/document/version/chunk identifiers.\n\nThe existing local_pdf_rag.py stores vectors as BLOBs and computes cosine similarity in Python; it is not yet a sqlite-vec implementation. Cross-store writes require idempotent indexing jobs, explicit index states, retries, reconciliation and revocation/deletion propagation.\n\n## ADR summary
+## Persistence ownership
+
+SQL Server owns business entities, identities, memberships, ACL metadata, document/version records, source-file hashes, processing jobs, approvals, reports, worklists and audit records. The separate vector store owns derived chunk/vector records and minimal retrieval metadata. Every vector record references stable SQL Server project/document/version/chunk identifiers.
+
+The existing local_pdf_rag.py stores vectors as BLOBs and computes cosine similarity in Python; it is not yet a sqlite-vec implementation. Cross-store writes require idempotent indexing jobs, explicit index states, retries, reconciliation and revocation/deletion propagation.
+
+## ADR summary
 
 | ADR | Decision in SPS | Current interpretation |
 | --- | --- | --- |
@@ -103,12 +109,14 @@ Proposed events: `ProjectCreated`, `ProjectMemberAssigned`, `ActionCreated`, `Ac
 | ADR-002 | .NET Core backend | API gateway and backend services. |
 | ADR-003 | React frontend | Web client. |
 | ADR-004 | Python AI Services | AI processing boundary. |
-| ADR-005 | Embedding-based RAG | Embeddings support indexing/retrieval; vector DB/model selection open. |
+| ADR-005 | Embedding-based RAG | Embeddings support indexing/retrieval; vector persistence is separate by ADR-011. |
 | ADR-006 | Outlook Integration | Outlook is the email source. |
 | ADR-007 | Background AI | Background analysis capability. |
 | ADR-008 | Knowledge Graph | Project Knowledge Graph capability; storage/technology open. |
 | ADR-009 | RBAC + ABAC | Authorization policy combines roles and attributes; vocabulary and precedence require confirmation. |
-| ADR-010 | Hash-based deduplication | SHA-256 duplicate detection over original file bytes. |\n| ADR-011 | Separate relational/vector persistence | SQL Server + separate vector store; local PoC SQLite + sqlite-vec. |\n| ADR-012 | Local-first AI runtime | Ollama local default; Python service boundary; replaceable providers. |
+| ADR-010 | Hash-based deduplication | SHA-256 duplicate detection over original file bytes. |
+| ADR-011 | Separate relational/vector persistence | SQL Server + separate vector store; local PoC SQLite + sqlite-vec. |
+| ADR-012 | Local-first AI runtime | Ollama local default; Python service boundary; replaceable providers. |
 
 ## Open decisions and risks
 
