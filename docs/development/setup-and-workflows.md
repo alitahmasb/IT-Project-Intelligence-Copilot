@@ -2,7 +2,26 @@
 
 ## Repository baseline
 
-The repository currently contains a minimal root `README.md` and this documentation set. It has no application source, dependency manifests, SDK pin, build/test scripts, database setup or CI check to run. Therefore, do not claim a code environment is ready or invent setup commands. The first implementation task must approve and add the stack/toolchain, repository scripts, local configuration pattern and SQL Server test strategy.
+The repository currently contains a React/Vite frontend, an Express prototype server, a .NET API skeleton, a Bun preview server, TypeScript/Drizzle PostgreSQL code, and Python prototype services. These are not yet a coherent production implementation. See the 2026-11-24 implementation conformance audit. The target architecture is React + .NET Core + SQL Server + separate vector storage + Python AI services + local Ollama. Read ADR-011 and ADR-012 before changing persistence or AI runtime. Do not use the current PostgreSQL/pgvector prototype as authority for the target design.
+
+## Verified local development profile
+
+- Windows host.
+- Python 3.13 environment: D:\\OfflineKit\\venv\\Scripts\\python.exe.
+- Ollama endpoint: http://127.0.0.1:11434.
+- Local generation model: qwen3.5:4b.
+- Local embedding model: qwen3-embedding:0.6b (1024-dimensional profile).
+- Hardware: Core i7-13700, 32 GB RAM, NVIDIA RTX 3050 8 GB.
+
+Do not hardcode these paths or machine details into production services. Use configuration and environment-specific examples. Never put credentials in tracked files.
+
+## Current repository commands
+
+The root package.json defines bun run dev (Express/TypeScript prototype), bun run build (Vite frontend), and bun run lint/check (tsc --noEmit). These scripts do not prove that the .NET API or Python services build or that integration/security behavior is correct. There is no complete automated test suite or single authoritative production run command. The Bun preview under backend/server.ts is a health-only server.
+
+## Python toolchain
+
+Previously prepared tools are inventoried in python-tool-reuse-matrix.md: pdf_to_md.py, pdf_ocr_V5.py, local_pdf_rag.py and agri_project_indexer.py. Syntax and CLI help checks passed during the 2026-11-24 audit; this is not a runtime-quality or integration certification. Tesseract, Ollama, SQL Server, Outlook COM and real PDF corpus behavior must be tested in the Windows environment.
 
 ## Setup checklist (once implementation stack is approved)
 
@@ -59,6 +78,15 @@ Stop before production-impacting work if any of the following is unresolved:
 
 Use fake identities, synthetic data and mocked providers only for isolated tests; label them as test fixtures.
 
-## Current validation for docs-only repository
+## Validation and exit criteria
 
-No repository-defined formatter, test runner or build exists. For docs-only changes, validate Markdown links and references, inspect `git diff --check`, review the diff/status, and ensure the requested docs exist. Once code tooling is introduced, add reproducible scripts and update this section rather than relying on undocumented local commands.
+Run checks available for the changed stack:
+- TypeScript: `bun run lint` and `bun run build`.
+- .NET: build and test the authoritative API project using the pinned SDK.
+- Python: `py_compile`, CLI contract tests, service tests and integration tests with isolated fixtures.
+- SQL Server: migrations and persistence tests against an isolated SQL Server test database.
+- Vector store: dimension, upsert/search/delete, rebuild and authorization-filter tests.
+- Security: cross-project denial, revoked membership, unauthorized candidate exclusion before LLM, citation revalidation and audit failure behavior.
+- UI: Persian default/RTL, English/LTR, language switch, mixed-script and responsive visual tests.
+
+Report checks not run and why. A passing mock is not evidence that SQL Server, Outlook, Tesseract, Ollama or the vector runtime works.
