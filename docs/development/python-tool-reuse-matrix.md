@@ -9,7 +9,8 @@ This document inventories the previously prepared local Python tools and defines
 | Tool | Responsibility | Target module | Reuse |
 | --- | --- | --- | --- |
 | `pdf_to_md.py` | Incremental PDF conversion, per-page quality analysis, selective OCR, page markers, state/reporting | Document extraction worker | High |
-| `pdf_ocr_V5.py` | Persian/Arabic/English OCR and native-text extraction with layout diagnostics | OCR engine adapter | High |
+| `src/ai/ocr/pdf_ocr_hybrid.py` (v5.4.0) | Integrated hybrid Native/Tesseract OCR for Persian/Arabic/English official letters: char-geometry Bidi logical reconstruction, ZWNJ restoration, Otsu + table-line stripping, signature code extraction (double-escape regexes fixed), raw-file SHA-256 provenance, and Smart Worklist review flags | Active OCR engine adapter | Integrated |
+| `pdf_ocr_V5.py` | Earlier archived baseline superseded by `src/ai/ocr/pdf_ocr_hybrid.py` v5.4.0 | Reference baseline | Superseded |
 | `local_pdf_rag.py` | SQLite + Ollama embedding, hybrid semantic/lexical retrieval, local answer generation | Vector/RAG adapter | High, after refactor |
 | `agri_project_indexer.py` | Project document metadata extraction with local Ollama and evidence outputs | Document intelligence / candidate extraction | High, after refactor |
 | `src/ai/llm_tools.py` | Regex/heuristic meeting extraction, risk heuristics, chunking and graph shaping | Deterministic domain utilities | Partial |

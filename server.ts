@@ -2,6 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { and, cosineDistance, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
@@ -12,15 +14,23 @@ import {
   documentVersions,
   documents,
   meetings,
+  projectFolderMappings,
   projectMembers,
   projects,
   reports,
   risks,
+  userFolderRoots,
   worklists,
 } from './src/db/schema.ts';
-import { updateUserProfile } from './src/db/users.ts';
+import { updateUserPreferences } from './src/db/users.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
-import { canAccessScope, recordAudit } from './src/server/policy.ts';
+import {
+  canAccessScope,
+  canReviewProjectProposals,
+  recordAudit,
+} from './src/server/policy.ts';
+
+const execFileAsync = promisify(execFile);
 import {
   embedText,
   generateGroundedAnswer,
@@ -107,24 +117,52 @@ async function startServer() {
 
   // Current authenticated user & RBAC/ABAC profile
   app.get('/api/v1/me', requireAuth, (req: AuthRequest, res) => {
-    res.json({ user: req.dbUser });
+    const actor = req.dbUser!;
+    res.json({
+      user: actor,
+      capabilities: {
+        canReviewProjects: canReviewProjectProposals(actor),
+      },
+    });
   });
 
+  // SEC-002: Users may update display preferences only; self-service role escalation is forbidden
   app.patch('/api/v1/me/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const { role, department } = req.body ?? {};
-      if (typeof role !== 'string' || typeof department !== 'string') {
-        return res.status(400).json({ error: 'role and department are required.' });
+      const { role, department, displayName } = req.body ?? {};
+      if (typeof role === 'string' && role !== req.dbUser!.role) {
+        await recordAudit({
+          actorUid: req.dbUser!.uid,
+          operation: 'SelfRoleElevationBlocked',
+          targetType: 'User',
+          targetId: req.dbUser!.uid,
+          outcome: 'Denied',
+        });
+        return res
+          .status(403)
+          .json({ error: 'Forbidden: Self-service role elevation is prohibited by security policy.' });
       }
-      const updated = await updateUserProfile(req.dbUser!.uid, role, department);
+      if (typeof department !== 'string' || !department.trim()) {
+        return res.status(400).json({ error: 'department is required.' });
+      }
+      const updated = await updateUserPreferences(
+        req.dbUser!.uid,
+        department,
+        typeof displayName === 'string' ? displayName : undefined
+      );
       await recordAudit({
         actorUid: req.dbUser!.uid,
-        operation: 'UserProfileScopeUpdated',
+        operation: 'UserPreferencesUpdated',
         targetType: 'User',
         targetId: req.dbUser!.uid,
         outcome: 'Allowed',
       });
-      res.json({ user: updated });
+      res.json({
+        user: updated,
+        capabilities: {
+          canReviewProjects: canReviewProjectProposals(updated ?? req.dbUser!),
+        },
+      });
     } catch (error: any) {
       res.status(400).json({ error: error.message || 'Failed to update profile.' });
     }
@@ -251,7 +289,8 @@ async function startServer() {
     }
   });
 
-  // POST /api/v1/projects — Create Internal (Type A) or Outsourced (Type B) project
+  // POST /api/v1/projects — Propose Internal (Type A) or Outsourced (Type B) project via Web
+  // Requires Expert approval before becoming active authoritative project
   app.post('/api/v1/projects', requireAuth, async (req: AuthRequest, res) => {
     try {
       const actor = req.dbUser!;
@@ -266,6 +305,7 @@ async function startServer() {
         jiraKeys = '',
         internalBudget = '',
         contractorName = '',
+        localFolderPath = '',
       } = req.body ?? {};
 
       if (!name || typeof name !== 'string' || !code || typeof code !== 'string') {
@@ -278,6 +318,8 @@ async function startServer() {
         return res.status(400).json({ error: 'Invalid accessScope.' });
       }
 
+      const safeLocalPath = String(localFolderPath || '').replace(/\0/g, '').trim();
+
       const [created] = await db
         .insert(projects)
         .values({
@@ -285,6 +327,9 @@ async function startServer() {
           name: name.trim(),
           projectType,
           status: 'Active',
+          approvalStatus: 'PendingApproval',
+          sourceChannel: 'Web',
+          localFolderPath: safeLocalPath,
           accessScope,
           department: (typeof department === 'string' && department.trim()) || actor.department,
           sponsor: String(sponsor || '').trim(),
@@ -306,7 +351,7 @@ async function startServer() {
 
       await recordAudit({
         actorUid: actor.uid,
-        operation: 'ProjectCreated',
+        operation: 'ProjectProposedViaWeb',
         targetType: 'Project',
         targetId: created.id,
         outcome: 'Allowed',
@@ -315,7 +360,100 @@ async function startServer() {
       res.status(201).json(created);
     } catch (error) {
       console.error('Create project failed:', error);
-      res.status(500).json({ error: 'Unable to create project.' });
+      res.status(500).json({ error: 'Unable to propose project.' });
+    }
+  });
+
+  // GET /api/v1/projects/pending-approvals — Expert review queue for Web & LocalFolder proposals
+  app.get('/api/v1/projects/pending-approvals', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const canReview = canReviewProjectProposals(actor);
+      const pending = await db
+        .select()
+        .from(projects)
+        .where(eq(projects.approvalStatus, 'PendingApproval'))
+        .orderBy(desc(projects.createdAt));
+
+      const visible = canReview
+        ? pending
+        : pending.filter((p) => p.ownerUid === actor.uid);
+
+      res.json({
+        canReview,
+        items: visible,
+      });
+    } catch (error) {
+      console.error('Pending approvals query failed:', error);
+      res.status(500).json({ error: 'Unable to load pending project approvals.' });
+    }
+  });
+
+  // POST /api/v1/projects/:projectId/review — Expert approval / rejection of proposed project
+  app.post('/api/v1/projects/:projectId/review', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const projectId = parsePositiveInt(req.params.projectId);
+      if (!projectId) return res.status(400).json({ error: 'Invalid project ID.' });
+
+      if (!canReviewProjectProposals(actor)) {
+        await recordAudit({
+          actorUid: actor.uid,
+          operation: 'ProjectReviewDenied',
+          targetType: 'Project',
+          targetId: projectId,
+          outcome: 'Denied',
+        });
+        return res
+          .status(403)
+          .json({ error: 'Forbidden: Expert reviewer authorization is required to approve or reject projects.' });
+      }
+
+      const { decision, reviewNote = '' } = req.body ?? {};
+      if (decision !== 'Approved' && decision !== 'Rejected') {
+        return res.status(400).json({ error: 'decision must be Approved or Rejected.' });
+      }
+
+      const [existing] = await db.select().from(projects).where(eq(projects.id, projectId));
+      if (!existing) return res.status(404).json({ error: 'Project not found.' });
+
+      const [updated] = await db
+        .update(projects)
+        .set({
+          approvalStatus: decision,
+          approvedByUid: actor.uid,
+          approvedAt: new Date(),
+          reviewNote: String(reviewNote || '').trim(),
+          updatedAt: new Date(),
+        })
+        .where(eq(projects.id, projectId))
+        .returning();
+
+      // Sync any linked local folder mapping status
+      if (decision === 'Approved') {
+        await db
+          .update(projectFolderMappings)
+          .set({ mappingStatus: 'Mapped' })
+          .where(eq(projectFolderMappings.projectId, projectId));
+      } else {
+        await db
+          .update(projectFolderMappings)
+          .set({ mappingStatus: 'Unmapped', projectId: null })
+          .where(eq(projectFolderMappings.projectId, projectId));
+      }
+
+      await recordAudit({
+        actorUid: actor.uid,
+        operation: decision === 'Approved' ? 'ProjectProposalApproved' : 'ProjectProposalRejected',
+        targetType: 'Project',
+        targetId: projectId,
+        outcome: 'Allowed',
+      });
+
+      res.json(updated);
+    } catch (error) {
+      console.error('Project review failed:', error);
+      res.status(500).json({ error: 'Unable to review project proposal.' });
     }
   });
 
@@ -1357,13 +1495,428 @@ async function startServer() {
     }
   });
 
-  // GET /api/v1/audit-logs — Restricted to Executive / SystemAdmin
+  // =========================================================================
+  // ADMIN: Per-User Local System Folder Roots & Project-to-Folder Mapping
+  // =========================================================================
+  function validateLocalPath(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const cleaned = raw.trim();
+    if (!cleaned || cleaned.length > 500) return null;
+    if (cleaned.includes('\0') || /[\r\n]/.test(cleaned)) return null;
+    if (/(^|[\\/])\.\.([\\/]|$)/.test(cleaned)) return null;
+    return cleaned;
+  }
+
+  app.get('/api/v1/admin/folder-roots', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const roots = await db
+        .select()
+        .from(userFolderRoots)
+        .where(eq(userFolderRoots.userUid, actor.uid))
+        .orderBy(desc(userFolderRoots.createdAt));
+
+      const mappings = await db
+        .select()
+        .from(projectFolderMappings)
+        .where(eq(projectFolderMappings.userUid, actor.uid))
+        .orderBy(desc(projectFolderMappings.lastScannedAt));
+
+      res.json({ roots, mappings });
+    } catch (error) {
+      console.error('Failed to load folder roots:', error);
+      res.status(500).json({ error: 'Unable to load user local folder configuration.' });
+    }
+  });
+
+  app.post('/api/v1/admin/folder-roots', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const { label, rootPath, osPlatform = 'Windows', ocrMode = 'auto' } = req.body ?? {};
+      const validPath = validateLocalPath(rootPath);
+      if (!label || typeof label !== 'string' || !label.trim() || !validPath) {
+        return res
+          .status(400)
+          .json({ error: 'Valid folder label and local system rootPath (without .. traversal) are required.' });
+      }
+      const safePlatform = ['Windows', 'Linux', 'MacOS'].includes(String(osPlatform))
+        ? String(osPlatform)
+        : 'Windows';
+      const safeOcrMode = ['auto', 'full', 'off'].includes(String(ocrMode))
+        ? String(ocrMode)
+        : 'auto';
+
+      const [created] = await db
+        .insert(userFolderRoots)
+        .values({
+          userUid: actor.uid,
+          label: label.trim(),
+          rootPath: validPath,
+          osPlatform: safePlatform,
+          ocrMode: safeOcrMode,
+          ocrProfile: 'pdf_ocr_hybrid_v5.4.0',
+          isActive: true,
+        })
+        .returning();
+
+      await recordAudit({
+        actorUid: actor.uid,
+        operation: 'UserFolderRootRegistered',
+        targetType: 'UserFolderRoot',
+        targetId: created.id,
+        outcome: 'Allowed',
+      });
+
+      res.status(201).json(created);
+    } catch (error) {
+      console.error('Register folder root failed:', error);
+      res.status(500).json({ error: 'Unable to register local system folder.' });
+    }
+  });
+
+  app.delete('/api/v1/admin/folder-roots/:rootId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const rootId = parsePositiveInt(req.params.rootId);
+      if (!rootId) return res.status(400).json({ error: 'Invalid folder root ID.' });
+
+      const [existing] = await db
+        .select()
+        .from(userFolderRoots)
+        .where(and(eq(userFolderRoots.id, rootId), eq(userFolderRoots.userUid, actor.uid)));
+      if (!existing) return res.status(404).json({ error: 'Folder root not found.' });
+
+      await db.delete(userFolderRoots).where(eq(userFolderRoots.id, rootId));
+      await recordAudit({
+        actorUid: actor.uid,
+        operation: 'UserFolderRootDeleted',
+        targetType: 'UserFolderRoot',
+        targetId: rootId,
+        outcome: 'Allowed',
+      });
+      res.json({ deleted: true, id: rootId });
+    } catch (error) {
+      console.error('Delete folder root failed:', error);
+      res.status(500).json({ error: 'Unable to delete local folder root.' });
+    }
+  });
+
+  // POST /api/v1/admin/folder-mappings/scan — Register discovered local subfolders under a user root
+  app.post('/api/v1/admin/folder-mappings/scan', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const actor = req.dbUser!;
+      const { folderRootId, folders } = req.body ?? {};
+      const rootId = parsePositiveInt(String(folderRootId ?? ''));
+      if (!rootId || !Array.isArray(folders) || folders.length === 0) {
+        return res.status(400).json({ error: 'folderRootId and non-empty folders list are required.' });
+      }
+
+      const [root] = await db
+        .select()
+        .from(userFolderRoots)
+        .where(and(eq(userFolderRoots.id, rootId), eq(userFolderRoots.userUid, actor.uid)));
+      if (!root) return res.status(404).json({ error: 'Folder root not found.' });
+
+      const existingMappings = await db
+        .select()
+        .from(projectFolderMappings)
+        .where(
+          and(
+            eq(projectFolderMappings.folderRootId, rootId),
+            eq(projectFolderMappings.userUid, actor.uid)
+          )
+        );
+      const existingByName = new Map(existingMappings.map((m) => [m.folderName.toLowerCase(), m]));
+
+      const sep = root.osPlatform === 'Windows' ? '\\' : '/';
+      const cleanRoot = root.rootPath.replace(/[\\/]+$/, '');
+      const synced = [];
+
+      for (const item of folders.slice(0, 100)) {
+        const rawName = typeof item === 'string' ? item : item?.folderName;
+        const safeName = validateLocalPath(rawName)?.replace(/[\\/]+/g, '');
+        if (!safeName) continue;
+
+        const fileCount =
+          typeof item === 'object' && item && Number.isFinite(Number(item.fileCount))
+            ? Math.max(0, Math.floor(Number(item.fileCount)))
+            : 0;
+        const pdfCount =
+          typeof item === 'object' && item && Number.isFinite(Number(item.pdfCount))
+            ? Math.max(0, Math.floor(Number(item.pdfCount)))
+            : 0;
+
+        const existing = existingByName.get(safeName.toLowerCase());
+        const fullPath = `${cleanRoot}${sep}${safeName}`;
+
+        if (existing) {
+          const [updated] = await db
+            .update(projectFolderMappings)
+            .set({
+              discoveredFileCount: fileCount || existing.discoveredFileCount,
+              discoveredPdfCount: pdfCount || existing.discoveredPdfCount,
+              lastScannedAt: new Date(),
+            })
+            .where(eq(projectFolderMappings.id, existing.id))
+            .returning();
+          synced.push(updated);
+        } else {
+          const [inserted] = await db
+            .insert(projectFolderMappings)
+            .values({
+              userUid: actor.uid,
+              folderRootId: rootId,
+              projectId: null,
+              folderName: safeName,
+              relativePath: safeName,
+              fullPath,
+              mappingStatus: 'Unmapped',
+              discoveredFileCount: fileCount,
+              discoveredPdfCount: pdfCount,
+              lastScannedAt: new Date(),
+            })
+            .returning();
+          synced.push(inserted);
+        }
+      }
+
+      await db
+        .update(userFolderRoots)
+        .set({ lastScannedAt: new Date() })
+        .where(eq(userFolderRoots.id, rootId));
+
+      await recordAudit({
+        actorUid: actor.uid,
+        operation: 'LocalFoldersScanned',
+        targetType: 'UserFolderRoot',
+        targetId: rootId,
+        outcome: 'Allowed',
+      });
+
+      res.status(201).json({ syncedCount: synced.length, items: synced });
+    } catch (error) {
+      console.error('Folder scan sync failed:', error);
+      res.status(500).json({ error: 'Unable to synchronize discovered folders.' });
+    }
+  });
+
+  // POST /api/v1/admin/folder-mappings/:mappingId/map — Map a local folder to an authorized existing project
+  app.post(
+    '/api/v1/admin/folder-mappings/:mappingId/map',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = req.dbUser!;
+        const mappingId = parsePositiveInt(req.params.mappingId);
+        const projectId = parsePositiveInt(String(req.body?.projectId ?? ''));
+        if (!mappingId || !projectId) {
+          return res.status(400).json({ error: 'Valid mappingId and projectId are required.' });
+        }
+
+        const [mapping] = await db
+          .select()
+          .from(projectFolderMappings)
+          .where(
+            and(
+              eq(projectFolderMappings.id, mappingId),
+              eq(projectFolderMappings.userUid, actor.uid)
+            )
+          );
+        if (!mapping) return res.status(404).json({ error: 'Folder mapping not found.' });
+
+        const authz = await resolveAuthorizedProject(req, projectId);
+        if (!authz) return res.status(404).json({ error: 'Authorized project not found.' });
+
+        const [updated] = await db
+          .update(projectFolderMappings)
+          .set({
+            projectId,
+            mappingStatus:
+              authz.project.approvalStatus === 'PendingApproval'
+                ? 'PendingProjectApproval'
+                : 'Mapped',
+          })
+          .where(eq(projectFolderMappings.id, mappingId))
+          .returning();
+
+        await db
+          .update(projects)
+          .set({ localFolderPath: mapping.fullPath, updatedAt: new Date() })
+          .where(eq(projects.id, projectId));
+
+        await recordAudit({
+          actorUid: actor.uid,
+          operation: 'LocalFolderMappedToProject',
+          targetType: 'ProjectFolderMapping',
+          targetId: mappingId,
+          outcome: 'Allowed',
+        });
+
+        res.json(updated);
+      } catch (error) {
+        console.error('Map folder failed:', error);
+        res.status(500).json({ error: 'Unable to map local folder to project.' });
+      }
+    }
+  );
+
+  // POST /api/v1/admin/folder-mappings/:mappingId/unmap
+  app.post(
+    '/api/v1/admin/folder-mappings/:mappingId/unmap',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = req.dbUser!;
+        const mappingId = parsePositiveInt(req.params.mappingId);
+        if (!mappingId) return res.status(400).json({ error: 'Invalid mapping ID.' });
+
+        const [mapping] = await db
+          .select()
+          .from(projectFolderMappings)
+          .where(
+            and(
+              eq(projectFolderMappings.id, mappingId),
+              eq(projectFolderMappings.userUid, actor.uid)
+            )
+          );
+        if (!mapping) return res.status(404).json({ error: 'Folder mapping not found.' });
+
+        const [updated] = await db
+          .update(projectFolderMappings)
+          .set({ projectId: null, mappingStatus: 'Unmapped' })
+          .where(eq(projectFolderMappings.id, mappingId))
+          .returning();
+
+        await recordAudit({
+          actorUid: actor.uid,
+          operation: 'LocalFolderUnmapped',
+          targetType: 'ProjectFolderMapping',
+          targetId: mappingId,
+          outcome: 'Allowed',
+        });
+
+        res.json(updated);
+      } catch (error) {
+        console.error('Unmap folder failed:', error);
+        res.status(500).json({ error: 'Unable to unmap local folder.' });
+      }
+    }
+  );
+
+  // POST /api/v1/admin/folder-mappings/:mappingId/propose-project
+  // Proposes a NEW project directly from an unmapped local folder -> requires Expert approval!
+  app.post(
+    '/api/v1/admin/folder-mappings/:mappingId/propose-project',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = req.dbUser!;
+        const mappingId = parsePositiveInt(req.params.mappingId);
+        if (!mappingId) return res.status(400).json({ error: 'Invalid mapping ID.' });
+
+        const [mapping] = await db
+          .select()
+          .from(projectFolderMappings)
+          .where(
+            and(
+              eq(projectFolderMappings.id, mappingId),
+              eq(projectFolderMappings.userUid, actor.uid)
+            )
+          );
+        if (!mapping) return res.status(404).json({ error: 'Folder mapping not found.' });
+
+        const {
+          code,
+          name,
+          projectType = 'Outsourced',
+          department,
+          contractorName = '',
+          jiraKeys = '',
+          description = '',
+        } = req.body ?? {};
+
+        const finalName = (typeof name === 'string' && name.trim()) || mapping.folderName;
+        const autoCode = `FLD-${mapping.id}-${Date.now().toString().slice(-4)}`;
+        const finalCode = (typeof code === 'string' && code.trim().toUpperCase()) || autoCode;
+        const safeType = PROJECT_TYPES.has(projectType) ? projectType : 'Outsourced';
+
+        const [createdProject] = await db
+          .insert(projects)
+          .values({
+            code: finalCode,
+            name: finalName,
+            projectType: safeType,
+            status: 'Active',
+            approvalStatus: 'PendingApproval',
+            sourceChannel: 'LocalFolder',
+            localFolderPath: mapping.fullPath,
+            accessScope: 'Project',
+            department: (typeof department === 'string' && department.trim()) || actor.department,
+            sponsor: actor.displayName || actor.email,
+            description:
+              String(description || '').trim() ||
+              `Proposed from local folder: ${mapping.fullPath}`,
+            jiraKeys: safeType === 'Internal' ? String(jiraKeys || '').trim() : '',
+            contractorName: safeType === 'Outsourced' ? String(contractorName || '').trim() : '',
+            progressPct: 0,
+            ownerUid: actor.uid,
+          })
+          .returning();
+
+        await db.insert(projectMembers).values({
+          projectId: createdProject.id,
+          userUid: actor.uid,
+          memberEmail: actor.email,
+          memberRole: 'ProjectManager',
+        });
+
+        const [updatedMapping] = await db
+          .update(projectFolderMappings)
+          .set({
+            projectId: createdProject.id,
+            mappingStatus: 'PendingProjectApproval',
+          })
+          .where(eq(projectFolderMappings.id, mappingId))
+          .returning();
+
+        await recordAudit({
+          actorUid: actor.uid,
+          operation: 'ProjectProposedViaLocalFolder',
+          targetType: 'Project',
+          targetId: createdProject.id,
+          outcome: 'Allowed',
+        });
+
+        res.status(201).json({ project: createdProject, mapping: updatedMapping });
+      } catch (error) {
+        console.error('Propose project from folder failed:', error);
+        res.status(500).json({ error: 'Unable to propose project from local folder.' });
+      }
+    }
+  );
+
+  // GET /api/v1/ocr/profile — Inspect integrated Hybrid OCR v5.4.0 module capabilities
+  app.get('/api/v1/ocr/profile', requireAuth, async (_req: AuthRequest, res) => {
+    try {
+      const { stdout } = await execFileAsync(
+        'python3',
+        [
+          '-c',
+          'import json, sys; sys.path.insert(0, "src/ai"); from ocr.pdf_ocr_hybrid import get_ocr_engine_profile; print(json.dumps(get_ocr_engine_profile(), ensure_ascii=False))',
+        ],
+        { cwd: process.cwd(), timeout: 8000 }
+      );
+      res.json(JSON.parse(stdout.trim()));
+    } catch (error) {
+      console.error('OCR profile check failed:', error);
+      res.status(500).json({ error: 'Unable to read Hybrid OCR profile.' });
+    }
+  });
+
+  // GET /api/v1/audit-logs — Authenticated user's own security audit entries (or SystemAdmin/Executive)
   app.get('/api/v1/audit-logs', requireAuth, async (req: AuthRequest, res) => {
     try {
       const actor = req.dbUser!;
-      if (actor.role !== 'SystemAdmin' && actor.role !== 'Executive') {
-        return res.status(403).json({ error: 'Forbidden: Audit log access requires Executive or SystemAdmin role.' });
-      }
       const rows = await db
         .select()
         .from(auditLogs)

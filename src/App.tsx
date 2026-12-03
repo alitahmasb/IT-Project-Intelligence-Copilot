@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   Briefcase,
+  FolderCog,
   FolderKanban,
+  Globe,
   Layers,
   LogOut,
   Plus,
@@ -12,24 +14,31 @@ import {
 } from 'lucide-react';
 import { auth, googleAuthProvider } from './lib/firebase.ts';
 import { apiRequest } from './lib/api.ts';
+import { useLocale } from './i18n/LocaleContext.tsx';
 import type {
   PortfolioKpis,
   Project360Data,
   ProjectSummary,
+  UserCapabilities,
   UserProfile,
 } from './types/api.ts';
 import { NewProjectModal } from './components/NewProjectModal.tsx';
 import { ProjectWorkspace } from './components/ProjectWorkspace.tsx';
+import { AdminFoldersView } from './components/AdminFoldersView.tsx';
 
-type NavView = 'portfolio' | 'project' | 'architecture';
+type NavView = 'portfolio' | 'admin-folders' | 'project' | 'architecture';
 
 export default function App() {
+  const { locale, toggleLocale, t, label } = useLocale();
+
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [capabilities, setCapabilities] = useState<UserCapabilities>({ canReviewProjects: false });
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [pendingCount, setPendingCount] = useState(0);
   const [kpis, setKpis] = useState<PortfolioKpis>({
     totalProjects: 0,
     overdueOrDelayedActions: 0,
@@ -48,7 +57,9 @@ export default function App() {
   const [loadingProject, setLoadingProject] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
-  const [globalError, setGlobalError] = useState('');
+  const [globalNotice, setGlobalNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(
+    null
+  );
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -60,17 +71,21 @@ export default function App() {
 
   const loadPortfolio = useCallback(async () => {
     setLoadingPortfolio(true);
-    setGlobalError('');
     try {
-      const [meRes, projRes] = await Promise.all([
-        apiRequest<{ user: UserProfile }>('/api/v1/me'),
+      const [meRes, projRes, pendingRes] = await Promise.all([
+        apiRequest<{ user: UserProfile; capabilities?: UserCapabilities }>('/api/v1/me'),
         apiRequest<{ items: ProjectSummary[]; kpis: PortfolioKpis }>('/api/v1/projects'),
+        apiRequest<{ canReview: boolean; items: ProjectSummary[] }>(
+          '/api/v1/projects/pending-approvals'
+        ).catch(() => ({ canReview: false, items: [] })),
       ]);
       setProfile(meRes.user);
+      setCapabilities(meRes.capabilities ?? { canReviewProjects: pendingRes.canReview });
       setProjects(projRes.items);
       setKpis(projRes.kpis);
+      setPendingCount(pendingRes.items.length);
     } catch (err: any) {
-      setGlobalError(err.message || 'Unable to load workspace.');
+      setGlobalNotice({ kind: 'error', text: err.message || 'Unable to load workspace.' });
     } finally {
       setLoadingPortfolio(false);
     }
@@ -78,14 +93,14 @@ export default function App() {
 
   const loadProject360 = useCallback(async (projectId: number) => {
     setLoadingProject(true);
-    setGlobalError('');
+    setGlobalNotice(null);
     try {
       const data = await apiRequest<Project360Data>(`/api/v1/projects/${projectId}`);
       setProject360(data);
       setSelectedProjectId(projectId);
       setView('project');
     } catch (err: any) {
-      setGlobalError(err.message || 'Unable to load project 360 view.');
+      setGlobalNotice({ kind: 'error', text: err.message || 'Unable to load project 360 view.' });
     } finally {
       setLoadingProject(false);
     }
@@ -99,6 +114,7 @@ export default function App() {
       setProjects([]);
       setProject360(null);
       setSelectedProjectId(null);
+      setPendingCount(0);
     }
   }, [fbUser, loadPortfolio]);
 
@@ -117,32 +133,14 @@ export default function App() {
 
   async function handleSeedWorkspace() {
     setSeeding(true);
-    setGlobalError('');
+    setGlobalNotice(null);
     try {
       await apiRequest('/api/v1/seed', { method: 'POST' });
       await loadPortfolio();
     } catch (err: any) {
-      setGlobalError(err.message || 'Unable to load sample workspace.');
+      setGlobalNotice({ kind: 'error', text: err.message || 'Unable to load sample workspace.' });
     } finally {
       setSeeding(false);
-    }
-  }
-
-  async function handleRoleChange(newRole: UserProfile['role']) {
-    if (!profile) return;
-    setGlobalError('');
-    try {
-      const res = await apiRequest<{ user: UserProfile }>('/api/v1/me/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({ role: newRole, department: profile.department }),
-      });
-      setProfile(res.user);
-      await loadPortfolio();
-      if (selectedProjectId && view === 'project') {
-        await loadProject360(selectedProjectId);
-      }
-    } catch (err: any) {
-      setGlobalError(err.message || 'Unable to update access role.');
     }
   }
 
@@ -165,7 +163,7 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
-        Initializing workspace...
+        {t('initializing')}
       </div>
     );
   }
@@ -174,15 +172,23 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-8 space-y-6">
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-xs font-medium text-blue-700">{t('brandTagline')}</div>
+            <button
+              type="button"
+              onClick={toggleLocale}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-md"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              {locale === 'fa' ? 'English' : 'فارسی'}
+            </button>
+          </div>
+
           <div className="space-y-2">
-            <div className="text-xs font-medium text-blue-700">Enterprise IT Governance</div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              IT Project Intelligence Copilot
+              {t('signInTitle')}
             </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              Sign in to access your permission-scoped Project Digital Brains, contract intelligence,
-              meeting analysis, Smart Worklist, and citation-backed executive copilot.
-            </p>
+            <p className="text-sm text-slate-600 leading-relaxed">{t('signInSubtitle')}</p>
           </div>
 
           {authError && (
@@ -196,12 +202,11 @@ export default function App() {
             onClick={handleSignIn}
             className="w-full py-2.5 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors"
           >
-            Sign in with Google
+            {t('signInButton')}
           </button>
 
           <div className="pt-4 border-t border-slate-200 text-xs text-slate-500 leading-relaxed">
-            Access is enforced server-side before retrieval or model synthesis (Authorization First,
-            Retrieval Second, LLM Third).
+            {t('signInSecurityNote')}
           </div>
         </div>
       </div>
@@ -210,11 +215,11 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
-      {/* Left Navigation Sidebar */}
-      <aside className="w-64 shrink-0 bg-white border-r border-slate-200 flex flex-col justify-between">
+      {/* Navigation Sidebar */}
+      <aside className="w-64 shrink-0 bg-white border-e border-slate-200 flex flex-col justify-between">
         <div className="p-5 space-y-6">
-          <div className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            Project Intelligence
+          <div className="text-base font-bold tracking-tight text-slate-900 truncate">
+            {t('brandShort')}
           </div>
 
           <nav className="space-y-1">
@@ -228,7 +233,26 @@ export default function App() {
               }`}
             >
               <FolderKanban className="w-4 h-4 shrink-0" />
-              Executive Portfolio
+              <span className="truncate">{t('navPortfolio')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('admin-folders')}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                view === 'admin-folders'
+                  ? 'bg-slate-100 text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <FolderCog className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t('navAdminFolders')}</span>
+              </span>
+              {pendingCount > 0 && (
+                <span className="font-mono tabular-nums text-xs font-semibold text-amber-700 shrink-0">
+                  {pendingCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -240,13 +264,13 @@ export default function App() {
               }`}
             >
               <Layers className="w-4 h-4 shrink-0" />
-              Stack &amp; ADRs
+              <span className="truncate">{t('navArchitecture')}</span>
             </button>
           </nav>
 
           {projects.length > 0 && (
             <div className="pt-4 border-t border-slate-200 space-y-2">
-              <div className="px-3 text-xs font-medium text-slate-500">Project Digital Brains</div>
+              <div className="px-3 text-xs font-medium text-slate-500">{t('sidebarBrains')}</div>
               <div className="space-y-0.5 max-h-72 overflow-y-auto">
                 {projects.map((p) => {
                   const active = view === 'project' && selectedProjectId === p.id;
@@ -255,7 +279,7 @@ export default function App() {
                       key={p.id}
                       type="button"
                       onClick={() => loadProject360(p.id)}
-                      className={`w-full text-left px-3 py-2 rounded-md text-xs transition-colors flex items-center justify-between gap-2 ${
+                      className={`w-full text-start px-3 py-2 rounded-md text-xs transition-colors flex items-center justify-between gap-2 ${
                         active
                           ? 'bg-blue-50 text-blue-800 font-semibold'
                           : 'text-slate-700 hover:bg-slate-50'
@@ -273,47 +297,41 @@ export default function App() {
           )}
         </div>
 
-        {/* Account & RBAC/ABAC Role Context */}
+        {/* Read-Only Account & RBAC Policy Context (SEC-002) */}
         <div className="p-4 border-t border-slate-200 space-y-3">
           {profile && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="rbac-role-select"
-                className="flex items-center gap-1.5 text-xs font-medium text-slate-600"
-              >
-                <Shield className="w-3.5 h-3.5 text-slate-500" />
-                Active Policy Role (RBAC/ABAC)
-              </label>
-              <select
-                id="rbac-role-select"
-                value={profile.role}
-                onChange={(e) => handleRoleChange(e.target.value as UserProfile['role'])}
-                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-700 focus:outline-none"
-              >
-                <option value="ProjectMember">Project Member</option>
-                <option value="ProjectManager">Project Manager</option>
-                <option value="DepartmentManager">Department Manager</option>
-                <option value="Executive">Executive</option>
-                <option value="SystemAdmin">System Admin</option>
-              </select>
-              <p className="text-[11px] text-slate-500 leading-snug">
-                Switching role immediately re-filters Organization/System-scoped documents and RAG citations.
-              </p>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                <Shield className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>{t('rolePolicyTitle')}</span>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-1">
+                <div className="text-xs font-semibold text-slate-900">
+                  {label('role', profile.role)}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {profile.department} · {profile.organization}
+                </div>
+                {capabilities.canReviewProjects && (
+                  <div className="text-[11px] font-medium text-blue-700">{t('expertBadge')}</div>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500 leading-snug">{t('rolePolicyNote')}</p>
             </div>
           )}
 
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
             <div className="min-w-0">
               <div className="text-xs font-medium text-slate-900 truncate">
-                {profile?.displayName || fbUser.displayName || 'Signed-in User'}
+                {profile?.displayName || fbUser.displayName || 'User'}
               </div>
-              <div className="text-[11px] text-slate-500 truncate">{fbUser.email}</div>
+              <div className="text-[11px] text-slate-500 truncate bidi-ltr">{fbUser.email}</div>
             </div>
             <button
               type="button"
               onClick={handleSignOut}
-              title="Sign out"
-              aria-label="Sign out"
+              title={t('signOut')}
+              aria-label={t('signOut')}
               className="p-1.5 text-slate-500 hover:text-slate-900 rounded hover:bg-slate-100 shrink-0"
             >
               <LogOut className="w-4 h-4" />
@@ -324,16 +342,24 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Contextual Top Bar */}
-        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-8 shrink-0">
+        {/* Top Bar */}
+        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-6 shrink-0">
           <div className="flex items-center gap-2 text-sm text-slate-600 min-w-0 truncate">
             <button
               type="button"
               onClick={() => setView('portfolio')}
               className="hover:text-slate-900 whitespace-nowrap"
             >
-              Portfolio
+              {t('breadcrumbPortfolio')}
             </button>
+            {view === 'admin-folders' && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span className="font-medium text-slate-900 truncate">
+                  {t('breadcrumbAdmin')}
+                </span>
+              </>
+            )}
             {view === 'project' && project360 && (
               <>
                 <span aria-hidden="true">/</span>
@@ -346,28 +372,50 @@ export default function App() {
               <>
                 <span aria-hidden="true">/</span>
                 <span className="font-medium text-slate-900 whitespace-nowrap">
-                  Stack &amp; Architecture ADRs
+                  {t('breadcrumbArch')}
                 </span>
               </>
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={toggleLocale}
+              aria-label={t('langSwitchLabel')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              {locale === 'fa' ? 'EN' : 'فارسی'}
+            </button>
             <button
               type="button"
               onClick={() => setShowNewModal(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              New Project
+              {t('newProjectBtn')}
             </button>
           </div>
         </header>
 
         <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
-          {globalError && (
-            <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-              {globalError}
+          {globalNotice && (
+            <div
+              className={`rounded-md border px-4 py-3 text-sm flex items-center justify-between gap-4 ${
+                globalNotice.kind === 'error'
+                  ? 'border-red-200 bg-red-50 text-red-800'
+                  : 'border-blue-200 bg-blue-50 text-blue-900'
+              }`}
+            >
+              <span>{globalNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setGlobalNotice(null)}
+                className="text-xs font-medium underline shrink-0"
+              >
+                {t('dismiss')}
+              </button>
             </div>
           )}
 
@@ -376,31 +424,31 @@ export default function App() {
             <div className="space-y-6">
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="bg-white border border-slate-200 rounded-lg p-4">
-                  <div className="text-xs text-slate-500">Authorized Projects</div>
+                  <div className="text-xs text-slate-500">{t('kpiProjects')}</div>
                   <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
                     {kpis.totalProjects}
                   </div>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-4">
-                  <div className="text-xs text-slate-500">Delayed / Blocked Actions</div>
+                  <div className="text-xs text-slate-500">{t('kpiDelayed')}</div>
                   <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-red-700">
                     {kpis.overdueOrDelayedActions}
                   </div>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-4">
-                  <div className="text-xs text-slate-500">Active Risks</div>
+                  <div className="text-xs text-slate-500">{t('kpiRisks')}</div>
                   <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
                     {kpis.openRisks}
                   </div>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-4">
-                  <div className="text-xs text-slate-500">Smart Worklist Queue</div>
+                  <div className="text-xs text-slate-500">{t('kpiWorklist')}</div>
                   <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
                     {kpis.openWorklistItems}
                   </div>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-4">
-                  <div className="text-xs text-slate-500">Near-Expiry Contracts</div>
+                  <div className="text-xs text-slate-500">{t('kpiContracts')}</div>
                   <div className="mt-1 text-2xl font-bold font-mono tabular-nums text-amber-700">
                     {kpis.nearExpiryContracts}
                   </div>
@@ -410,55 +458,53 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md w-fit">
-                    {(['All', 'Internal', 'Outsourced'] as const).map((t) => (
+                    {(['All', 'Internal', 'Outsourced'] as const).map((tf) => (
                       <button
-                        key={t}
+                        key={tf}
                         type="button"
-                        onClick={() => setTypeFilter(t)}
+                        onClick={() => setTypeFilter(tf)}
                         className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                          typeFilter === t
+                          typeFilter === tf
                             ? 'bg-white text-slate-900 shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        {t === 'All'
-                          ? 'All Projects'
-                          : t === 'Internal'
-                            ? 'Internal (Type A)'
-                            : 'Outsourced (Type B)'}
+                        {tf === 'All'
+                          ? t('filterAll')
+                          : tf === 'Internal'
+                            ? t('filterInternal')
+                            : t('filterOutsourced')}
                       </button>
                     ))}
                   </div>
 
                   <div className="relative w-full sm:w-72">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
                     <input
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter by name, code, or contractor..."
-                      className="w-full rounded-md border border-slate-300 pl-9 pr-3 py-1.5 text-sm focus:border-blue-700 focus:outline-none"
+                      placeholder={t('searchPlaceholder')}
+                      className="w-full rounded-md border border-slate-300 ps-9 pe-3 py-1.5 text-sm focus:border-blue-700 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 {loadingPortfolio ? (
                   <div className="p-10 text-center text-sm text-slate-500">
-                    Loading authorized portfolio...
+                    {t('loadingPortfolio')}
                   </div>
                 ) : filteredProjects.length === 0 ? (
                   <div className="p-12 text-center space-y-4">
                     <Briefcase className="w-8 h-8 text-slate-400 mx-auto" />
                     <div className="space-y-1">
                       <h2 className="text-base font-semibold text-slate-900">
-                        No projects in your workspace yet
+                        {t('emptyProjectsTitle')}
                       </h2>
                       <p className="text-sm text-slate-500 max-w-md mx-auto">
-                        Create a Type A (Internal) or Type B (Outsourced) project, or load the
-                        pre-built Agrino &amp; IAM enterprise demonstration fixtures to test
-                        Authorization-First RAG immediately.
+                        {t('emptyProjectsDesc')}
                       </p>
                     </div>
-                    <div className="flex items-center justify-center gap-3">
+                    <div className="flex flex-wrap items-center justify-center gap-3">
                       <button
                         type="button"
                         onClick={handleSeedWorkspace}
@@ -466,29 +512,30 @@ export default function App() {
                         className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md whitespace-nowrap"
                       >
                         <Sparkles className="w-4 h-4" />
-                        {seeding ? 'Indexing Sample Projects...' : 'Load Sample Enterprise Workspace'}
+                        {seeding ? t('seedingButton') : t('seedButton')}
                       </button>
                       <button
                         type="button"
                         onClick={() => setShowNewModal(true)}
                         className="px-4 py-2 text-sm font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
                       >
-                        Create Blank Project
+                        {t('createBlankBtn')}
                       </button>
                     </div>
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
+                    <table className="w-full text-start border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
-                          <th className="py-3 px-4">Project</th>
-                          <th className="py-3 px-4">Type &amp; Scope</th>
-                          <th className="py-3 px-4">Status</th>
-                          <th className="py-3 px-4 text-right">Progress</th>
-                          <th className="py-3 px-4 text-right">Docs</th>
-                          <th className="py-3 px-4 text-right">Delayed Actions</th>
-                          <th className="py-3 px-4 text-right">Risks / Worklist</th>
+                          <th className="py-3 px-4 text-start">{t('colProject')}</th>
+                          <th className="py-3 px-4 text-start">{t('colTypeScope')}</th>
+                          <th className="py-3 px-4 text-start">{t('colApprovalSource')}</th>
+                          <th className="py-3 px-4 text-start">{t('colStatus')}</th>
+                          <th className="py-3 px-4 text-end">{t('colProgress')}</th>
+                          <th className="py-3 px-4 text-end">{t('colDocs')}</th>
+                          <th className="py-3 px-4 text-end">{t('colDelayed')}</th>
+                          <th className="py-3 px-4 text-end">{t('colRisksWorklist')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 text-sm">
@@ -501,13 +548,28 @@ export default function App() {
                             <td className="py-3.5 px-4">
                               <div className="font-semibold text-slate-900">{p.name}</div>
                               <div className="text-xs text-slate-500 font-mono">
-                                {p.code} · {p.department}
+                                <span className="bidi-ltr">{p.code}</span> · {p.department}
                                 {p.contractorName ? ` · ${p.contractorName}` : ''}
                               </div>
                             </td>
                             <td className="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">
-                              {p.projectType === 'Internal' ? 'Internal (A)' : 'Outsourced (B)'} ·{' '}
-                              {p.accessScope}
+                              {label('projectType', p.projectType)} · {label('scope', p.accessScope)}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs whitespace-nowrap">
+                              <div
+                                className={`font-semibold ${
+                                  p.approvalStatus === 'Approved'
+                                    ? 'text-emerald-700'
+                                    : p.approvalStatus === 'Rejected'
+                                      ? 'text-red-700'
+                                      : 'text-amber-700'
+                                }`}
+                              >
+                                {label('approval', p.approvalStatus || 'Approved')}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {label('sourceChannel', p.sourceChannel || 'Web')}
+                              </div>
                             </td>
                             <td className="py-3.5 px-4 text-xs font-semibold whitespace-nowrap">
                               <span
@@ -519,19 +581,19 @@ export default function App() {
                                       : 'text-slate-600'
                                 }
                               >
-                                {p.status}
+                                {label('status', p.status)}
                               </span>
                             </td>
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-xs text-slate-700">
+                            <td className="py-3.5 px-4 text-end font-mono tabular-nums text-xs text-slate-700">
                               {p.progressPct}%
                             </td>
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-xs text-slate-700">
+                            <td className="py-3.5 px-4 text-end font-mono tabular-nums text-xs text-slate-700">
                               {p.counts?.documents ?? 0}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-xs text-red-700">
+                            <td className="py-3.5 px-4 text-end font-mono tabular-nums text-xs text-red-700">
                               {p.counts?.delayedActions ?? 0}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-xs text-slate-700">
+                            <td className="py-3.5 px-4 text-end font-mono tabular-nums text-xs text-slate-700">
                               {p.counts?.risks ?? 0} / {p.counts?.openWorklist ?? 0}
                             </td>
                           </tr>
@@ -544,12 +606,17 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 2: PROJECT 360 WORKSPACE */}
+          {/* VIEW 2: ADMIN LOCAL FOLDERS, MAPPING & EXPERT APPROVAL */}
+          {view === 'admin-folders' && (
+            <AdminFoldersView projects={projects} onProjectsChanged={loadPortfolio} />
+          )}
+
+          {/* VIEW 3: PROJECT 360 WORKSPACE */}
           {view === 'project' && (
             <>
               {loadingProject && !project360 ? (
                 <div className="bg-white border border-slate-200 rounded-lg p-12 text-center text-sm text-slate-500">
-                  Loading Project 360 Digital Brain...
+                  {t('loadingProject')}
                 </div>
               ) : project360 ? (
                 <ProjectWorkspace
@@ -562,86 +629,119 @@ export default function App() {
             </>
           )}
 
-          {/* VIEW 3: STACK & ARCHITECTURE BLUEPRINT */}
+          {/* VIEW 4: APPROVED TARGET ARCHITECTURE (ADR-011 & ADR-012) VS PREVIEW */}
           {view === 'architecture' && (
             <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-6">
               <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-xl font-bold text-slate-900">
-                  Implemented Stack &amp; ADR Mapping
-                </h1>
-                <p className="text-sm text-slate-600 mt-1">
-                  Repository structure aligned with the Enterprise IT Project Intelligence Copilot
-                  specification (SUB-01 through SUB-13, ADR-001 through ADR-010).
-                </p>
+                <h1 className="text-xl font-bold text-slate-900">{t('archTitle')}</h1>
+                <p className="text-sm text-slate-600 mt-1">{t('archSubtitle')}</p>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
+                <table className="w-full text-start border-collapse text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50/70">
-                      <th className="py-2.5 px-4">Layer</th>
-                      <th className="py-2.5 px-4">Technology</th>
-                      <th className="py-2.5 px-4">Responsibility</th>
+                      <th className="py-2.5 px-4 text-start">{t('archColLayer')}</th>
+                      <th className="py-2.5 px-4 text-start">{t('archColApproved')}</th>
+                      <th className="py-2.5 px-4 text-start">{t('archColPreview')}</th>
+                      <th className="py-2.5 px-4 text-start">{t('archColRole')}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-200">
+                  <tbody className="divide-y divide-slate-200 text-xs">
                     <tr>
-                      <td className="py-3 px-4 font-medium text-slate-900">UI Client (ADR-003)</td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700">
-                        React 19 · TypeScript · Tailwind CSS
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        {locale === 'fa' ? 'رابط کاربری دوزبانه (ADR-003)' : 'Bilingual Web UI (ADR-003)'}
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-slate-700">
+                        React 19 · TypeScript · fa (RTL) / en (LTR)
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-emerald-700">
+                        React 19 · Vite · Vazirmatn RTL/LTR
                       </td>
                       <td className="py-3 px-4 text-slate-600">
-                        Executive Portfolio, Project 360, Knowledge Graph, Copilot RAG Chat, Smart
-                        Worklist, Reports &amp; Presentations.
+                        {locale === 'fa'
+                          ? 'سبد پروژه‌ها، نمای ۳۶۰، مدیریت پوشه‌های محلی، صف تأیید کارشناس، کارتابل هوشمند و RAG'
+                          : 'Portfolio, Project 360, Local Folder Mapping, Expert Approval Queue, Smart Worklist & RAG'}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        SQL &amp; Vector Store (ADR-001 / ADR-005)
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        {locale === 'fa' ? 'بک‌اند و مرز مجوز (ADR-002 / ADR-009)' : 'Authoritative API (ADR-002 / ADR-009)'}
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700">
-                        PostgreSQL + pgvector (768d) · Drizzle ORM
+                      <td className="py-3 px-4 font-mono bidi-ltr text-slate-700">
+                        .NET Core (src/dotnet-api/)
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-amber-700">
+                        Express Prototype Gateway (server.ts)
                       </td>
                       <td className="py-3 px-4 text-slate-600">
-                        Relational system of record across 13 tables with cosine-distance vector
-                        retrieval constrained strictly to pre-authorized document IDs.
+                        {locale === 'fa'
+                          ? 'اعمال Authorization-First، عدم ارتقای خودخدمت نقش (SEC-002)، و لاگ ممیزی Fail-Closed (SEC-005)'
+                          : 'Authorization-First enforcement, blocked self role-elevation (SEC-002), fail-closed audit (SEC-005)'}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        Embedding &amp; LLM Models
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        {locale === 'fa' ? 'پایگاه داده رابطه‌ای (ADR-011)' : 'Relational System of Record (ADR-011)'}
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700">
-                        gemini-embedding-2 (768d) · gemini-4-hydrogen
+                      <td className="py-3 px-4 font-mono bidi-ltr text-slate-700">
+                        SQL Server
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-amber-700">
+                        Cloud SQL PostgreSQL (Synthetic Preview)
                       </td>
                       <td className="py-3 px-4 text-slate-600">
-                        Multilingual English/Persian semantic indexing, grounded RAG Q&amp;A with
-                        revalidated citations, and structured report synthesis.
+                        {locale === 'fa'
+                          ? 'ذخیره‌سازی مرجع پروژه‌ها، قراردادها، اقدامات، نگاشت پوشه‌ها و سیاست‌های دسترسی'
+                          : 'Authoritative projects, contracts, actions, folder mappings, and ACL policies'}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        Backend &amp; LLM Runtime (ADR-002)
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        {locale === 'fa' ? 'پایگاه داده برداری مجزا (ADR-011)' : 'Separate Vector Store (ADR-011)'}
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700">
-                        ASP.NET Core 8 (src/dotnet-api/) + Preview Gateway (server.ts)
+                      <td className="py-3 px-4 font-mono bidi-ltr text-slate-700">
+                        SQLite + sqlite-vec (1024d profile)
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-amber-700">
+                        Preview pgvector column (768d)
                       </td>
                       <td className="py-3 px-4 text-slate-600">
-                        Enforces Authorization First (RBAC/ABAC), REST /api/v1/* contracts, audit
-                        logging, and LLM orchestration.
+                        {locale === 'fa'
+                          ? 'ذخیره فیزیکی مجزا از SQL Server؛ بازیابی فقط روی شناسه‌های مجاز پس از بررسی مجوز'
+                          : 'Physically separated from SQL Server; retrieves only pre-authorized document IDs'}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        Python LLM Tools (ADR-004)
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        {locale === 'fa' ? 'مدل‌های هوش مصنوعی (ADR-012)' : 'Local-First AI Runtime (ADR-012)'}
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700">
-                        Python 3.11 (src/ai/llm_tools.py &amp; FastAPI app.py)
+                      <td className="py-3 px-4 font-mono bidi-ltr text-slate-700">
+                        Ollama · qwen3.5:4b · qwen3-embedding:0.6b (1024d)
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-amber-700">
+                        Optional preview cloud adapter (replaceable)
                       </td>
                       <td className="py-3 px-4 text-slate-600">
-                        SHA-256 deduplication (ADR-010), overlapping chunking, meeting decision &amp;
-                        action extraction, contradiction/risk detection, and Knowledge Graph
-                        generation.
+                        {locale === 'fa'
+                          ? 'اجرای آفلاین-محور روی ایستگاه کاری محلی بدون وابستگی اجباری به سرویس ابری'
+                          : 'Offline-first local execution behind replaceable provider interfaces'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-3 px-4 font-semibold text-slate-900">
+                        {locale === 'fa' ? 'سرویس Python و OCR هیبریدی (ADR-004)' : 'Python AI & Hybrid OCR (ADR-004)'}
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-slate-700">
+                        src/ai/ocr/pdf_ocr_hybrid.py v5.4.0 · FastAPI
+                      </td>
+                      <td className="py-3 px-4 font-mono bidi-ltr text-emerald-700">
+                        Python 3.11 (SHA-256, OCR v5.4.0, Graph, Risk)
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">
+                        {locale === 'fa'
+                          ? 'استخراج Native+Tesseract فارسی/عربی/انگلیسی، حذف خطوط جدول، استخراج کد امضا (اصلاح‌شده) و پرچم‌های بازبینی'
+                          : 'Persian/Arabic/English Native+Tesseract OCR, table-line removal, fixed signature code extraction, review flags'}
                       </td>
                     </tr>
                   </tbody>
@@ -656,10 +756,11 @@ export default function App() {
         <NewProjectModal
           defaultDepartment={profile?.department || 'Enterprise IT'}
           onClose={() => setShowNewModal(false)}
-          onCreated={async (created) => {
+          onCreated={async () => {
             setShowNewModal(false);
             await loadPortfolio();
-            await loadProject360(created.id);
+            setView('admin-folders');
+            setGlobalNotice({ kind: 'info', text: t('msgProposalCreated') });
           }}
         />
       )}

@@ -4,14 +4,11 @@ import { users } from './schema.ts';
 
 export type DbUser = typeof users.$inferSelect;
 
-const ALLOWED_ROLES = new Set([
-  'ProjectMember',
-  'ProjectManager',
-  'DepartmentManager',
-  'Executive',
-  'SystemAdmin',
-]);
-
+/**
+ * Synchronize authenticated user record.
+ * SEC-001: Every newly provisioned user receives the least-privileged role (`ProjectMember`).
+ * Role assignment/elevation is never performed automatically on signup or by self-service profile edits.
+ */
 export async function getOrCreateUser(
   uid: string,
   email: string,
@@ -25,7 +22,7 @@ export async function getOrCreateUser(
         uid,
         email,
         displayName: safeName,
-        role: 'Executive',
+        role: 'ProjectMember',
         department: 'Enterprise IT',
         organization: 'Headquarters',
       })
@@ -45,27 +42,31 @@ export async function getOrCreateUser(
   }
 }
 
-export async function updateUserProfile(
+/**
+ * SEC-002: Self-service profile edits may update display preferences (displayName / department)
+ * only; role changes are strictly prohibited on this path.
+ */
+export async function updateUserPreferences(
   uid: string,
-  role: string,
-  department: string
+  department: string,
+  displayName?: string
 ): Promise<DbUser | null> {
-  if (!ALLOWED_ROLES.has(role)) {
-    throw new Error('Unsupported role value.');
-  }
   try {
+    const patch: Partial<typeof users.$inferInsert> = {
+      department: department.trim() || 'Enterprise IT',
+    };
+    if (displayName && displayName.trim()) {
+      patch.displayName = displayName.trim();
+    }
     const [updated] = await db
       .update(users)
-      .set({
-        role,
-        department: department.trim() || 'Enterprise IT',
-      })
+      .set(patch)
       .where(eq(users.uid, uid))
       .returning();
 
     return updated ?? null;
   } catch (error) {
-    console.error('Failed to update user profile:', error);
-    throw new Error('Unable to update user profile.', { cause: error });
+    console.error('Failed to update user preferences:', error);
+    throw new Error('Unable to update user profile preferences.', { cause: error });
   }
 }

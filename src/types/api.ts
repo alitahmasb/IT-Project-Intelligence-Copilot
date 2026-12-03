@@ -1,5 +1,7 @@
 export type ProjectType = 'Internal' | 'Outsourced';
 export type AccessScope = 'Personal' | 'Project' | 'Department' | 'Organization' | 'System';
+export type ApprovalStatus = 'PendingApproval' | 'Approved' | 'Rejected';
+export type SourceChannel = 'Web' | 'LocalFolder';
 export type ActionStatus =
   | 'Open'
   | 'InProgress'
@@ -18,6 +20,10 @@ export interface UserProfile {
   organization: string;
 }
 
+export interface UserCapabilities {
+  canReviewProjects: boolean;
+}
+
 export interface ProjectCounts {
   actions: number;
   delayedActions: number;
@@ -32,6 +38,12 @@ export interface ProjectSummary {
   name: string;
   projectType: ProjectType;
   status: string;
+  approvalStatus: ApprovalStatus;
+  sourceChannel: SourceChannel;
+  localFolderPath: string;
+  approvedByUid?: string | null;
+  approvedAt?: string | null;
+  reviewNote?: string;
   accessScope: AccessScope;
   department: string;
   sponsor: string;
@@ -44,6 +56,48 @@ export interface ProjectSummary {
   createdAt: string;
   updatedAt: string;
   counts?: ProjectCounts;
+}
+
+export interface UserFolderRoot {
+  id: number;
+  userUid: string;
+  label: string;
+  rootPath: string;
+  osPlatform: 'Windows' | 'Linux' | 'MacOS';
+  ocrMode: 'auto' | 'full' | 'off';
+  ocrProfile: string;
+  isActive: boolean;
+  lastScannedAt: string | null;
+  createdAt: string;
+}
+
+export interface ProjectFolderMapping {
+  id: number;
+  userUid: string;
+  folderRootId: number;
+  projectId: number | null;
+  folderName: string;
+  relativePath: string;
+  fullPath: string;
+  mappingStatus: 'Unmapped' | 'Mapped' | 'PendingProjectApproval';
+  discoveredFileCount: number;
+  discoveredPdfCount: number;
+  lastScannedAt: string;
+  createdAt: string;
+}
+
+export interface OcrEngineProfile {
+  engine: string;
+  version: string;
+  default_lang: string;
+  effective_lang: string;
+  pymupdf_available: boolean;
+  pymupdf_version: string | null;
+  tesseract_ready: boolean;
+  tesseract_diagnostic: string;
+  table_line_removal_available: boolean;
+  modes: string[];
+  features: string[];
 }
 
 export interface PortfolioKpis {

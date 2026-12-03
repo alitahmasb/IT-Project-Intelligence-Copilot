@@ -10,9 +10,18 @@ export type AccessScope =
   | 'Organization'
   | 'System';
 
+const BOOTSTRAP_EXPERT_EMAILS = new Set(
+  (process.env.BOOTSTRAP_EXPERT_EMAILS || 'ali.tahmasb@gmail.com')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
 /**
- * Authorization First RBAC + ABAC evaluator (ADR-009).
- * Fails closed whenever principal or scope attributes are missing.
+ * Authorization First RBAC + ABAC evaluator (ADR-009, SEC-004).
+ * - Fails closed whenever principal or scope attributes are missing.
+ * - SystemAdmin does NOT implicitly gain read access to confidential project or organizational content.
+ * - Project scope strictly requires explicit project membership or ownership.
  */
 export function canAccessScope(params: {
   actor: DbUser | undefined;
@@ -28,21 +37,14 @@ export function canAccessScope(params: {
     case 'Personal':
       return actor.uid === resourceOwnerUid;
     case 'Project':
-      return (
-        isProjectMember ||
-        actor.uid === resourceOwnerUid ||
-        actor.role === 'Executive' ||
-        actor.role === 'SystemAdmin'
-      );
+      return isProjectMember || actor.uid === resourceOwnerUid;
     case 'Department':
       return (
         actor.department.toLowerCase() === resourceDepartment.toLowerCase() &&
-        (actor.role === 'DepartmentManager' ||
-          actor.role === 'Executive' ||
-          actor.role === 'SystemAdmin')
+        (actor.role === 'DepartmentManager' || actor.role === 'Executive')
       );
     case 'Organization':
-      return actor.role === 'Executive' || actor.role === 'SystemAdmin';
+      return actor.role === 'Executive';
     case 'System':
       return actor.role === 'SystemAdmin';
     default:
@@ -50,6 +52,27 @@ export function canAccessScope(params: {
   }
 }
 
+/**
+ * Determines whether the caller is authorized as an Expert Reviewer to approve/reject
+ * proposed projects (submitted via Website or Local Folder discovery).
+ */
+export function canReviewProjectProposals(actor: DbUser | undefined): boolean {
+  if (!actor || !actor.uid) return false;
+  if (
+    actor.role === 'ProjectManager' ||
+    actor.role === 'DepartmentManager' ||
+    actor.role === 'Executive'
+  ) {
+    return true;
+  }
+  return BOOTSTRAP_EXPERT_EMAILS.has(actor.email.trim().toLowerCase());
+}
+
+/**
+ * Mandatory security audit recorder (SEC-005).
+ * Fails closed by default (`failClosed: true`) so security-critical mutations
+ * and RAG queries abort if audit persistence fails.
+ */
 export async function recordAudit(params: {
   actorUid: string;
   operation: string;
@@ -57,6 +80,7 @@ export async function recordAudit(params: {
   targetId: string | number;
   outcome: 'Allowed' | 'Denied' | 'Error';
   correlationId?: string;
+  failClosed?: boolean;
 }): Promise<string> {
   const correlationId = params.correlationId || crypto.randomBytes(6).toString('hex');
   try {
@@ -70,6 +94,11 @@ export async function recordAudit(params: {
     });
   } catch (error) {
     console.error('Audit log insert failed:', error);
+    if (params.failClosed !== false) {
+      throw new Error('Mandatory security audit logging failed; operation aborted (fail-closed).', {
+        cause: error,
+      });
+    }
   }
   return correlationId;
 }

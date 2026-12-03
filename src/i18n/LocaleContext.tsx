@@ -1,0 +1,622 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+
+export type Locale = 'fa' | 'en';
+
+const STORAGE_KEY = 'copilot_ui_locale';
+
+const DICTIONARY = {
+  fa: {
+    brandShort: 'هوش پروژه فناوری اطلاعات',
+    brandFull: 'دستیار هوشمند مدیریت پروژه‌های فناوری اطلاعات',
+    brandTagline: 'حاکمیت و مغز دیجیتال پروژه‌های سازمانی',
+    signInTitle: 'ورود به سامانه هوش پروژه',
+    signInSubtitle:
+      'برای دسترسی به مغز دیجیتال پروژه‌ها، نگاشت پوشه‌های محلی، تحلیل قراردادها، جلسات، کارتابل هوشمند و دستیار RAG مبتنی بر مجوز وارد شوید.',
+    signInButton: 'ورود با حساب گوگل',
+    signInSecurityNote:
+      'اصل امنیتی سامانه: احراز مجوز پیش از بازیابی و مدل (Authorization First → Retrieval Second → LLM Third). کاربران جدید با حداقل دسترسی (ProjectMember) ثبت می‌شوند.',
+    initializing: 'در حال آماده‌سازی فضای کاری...',
+    signOut: 'خروج',
+    navPortfolio: 'سبد پروژه‌ها',
+    navAdminFolders: 'مدیریت پوشه‌ها و تأیید کارشناس',
+    navArchitecture: 'معماری هدف و تصمیمات (ADR)',
+    sidebarBrains: 'مغزهای دیجیتال پروژه‌ها',
+    rolePolicyTitle: 'نقش و حوزه دسترسی (فقط خواندنی)',
+    rolePolicyNote:
+      'تغییر نقش به‌صورت خودخدمت غیرفعال است (SEC-002). دسترسی به اسناد پروژه فقط با عضویت صریح اعمال می‌شود.',
+    expertBadge: 'دارای مجوز تأیید کارشناس',
+    newProjectBtn: 'پیشنهاد پروژه جدید',
+    breadcrumbPortfolio: 'سبد پروژه‌ها',
+    breadcrumbAdmin: 'مدیریت پوشه‌های محلی و تأیید کارشناس',
+    breadcrumbArch: 'معماری هدف و ADRها',
+    langSwitchLabel: 'تغییر زبان',
+    kpiProjects: 'پروژه‌های مجاز',
+    kpiDelayed: 'اقدامات دارای تأخیر / مسدود',
+    kpiRisks: 'ریسک‌های فعال',
+    kpiWorklist: 'صف کارتابل هوشمند',
+    kpiContracts: 'قراردادهای نزدیک انقضا',
+    filterAll: 'همه پروژه‌ها',
+    filterInternal: 'داخلی (نوع A)',
+    filterOutsourced: 'برون‌سپاری (نوع B)',
+    searchPlaceholder: 'جستجو بر اساس نام، کد، واحد یا پیمانکار...',
+    loadingPortfolio: 'در حال بارگذاری سبد پروژه‌های مجاز...',
+    loadingProject: 'در حال بارگذاری نمای ۳۶۰ درجه پروژه...',
+    emptyProjectsTitle: 'هنوز پروژه‌ای در فضای کاری شما ثبت نشده است',
+    emptyProjectsDesc:
+      'می‌توانید پروژه جدید (نوع A داخلی یا نوع B برون‌سپاری) را از طریق وب یا کشف پوشه محلی پیشنهاد دهید، یا داده‌های نمونه مصنوعی را بارگذاری کنید.',
+    seedButton: 'بارگذاری داده‌های نمونه (مصنوعی)',
+    seedingButton: 'در حال نمایه‌سازی داده‌های نمونه...',
+    createBlankBtn: 'ثبت پیشنهاد پروژه جدید',
+    colProject: 'پروژه',
+    colTypeScope: 'نوع و سطح دسترسی',
+    colApprovalSource: 'وضعیت تأیید و کانال',
+    colStatus: 'وضعیت اجرا',
+    colProgress: 'پیشرفت',
+    colDocs: 'اسناد',
+    colDelayed: 'تأخیرها',
+    colRisksWorklist: 'ریسک / کارتابل',
+    // New Project Modal
+    modalTitle: 'ثبت پیشنهاد پروژه جدید (کانال وب)',
+    modalSubtitle:
+      'پروژه ثبت‌شده با وضعیت «در انتظار تأیید کارشناس» ثبت می‌شود تا پس از بررسی به پروژه مصوب تبدیل گردد.',
+    projectCode: 'کد پروژه',
+    projectName: 'نام پروژه',
+    projectType: 'نوع پروژه',
+    accessScope: 'سطح دسترسی (Access Scope)',
+    department: 'واحد / اداره',
+    sponsor: 'حامی اجرایی (Sponsor)',
+    jiraKeys: 'کلیدهای Jira (پروژه داخلی A)',
+    internalBudget: 'بودجه داخلی (بدون نیاز به قرارداد)',
+    contractorName: 'پیمانکار اصلی (پروژه برون‌سپاری B)',
+    localFolderOptional: 'مسیر پوشه محلی (اختیاری)',
+    summary: 'شرح و اهداف پروژه',
+    cancel: 'انصراف',
+    submitting: 'در حال ثبت...',
+    submitProposal: 'ارسال برای تأیید کارشناس',
+    // Admin Folders & Expert Approval
+    adminTitle: 'مدیریت پوشه‌های سیستم کاربر، نگاشت پروژه و صف تأیید کارشناس',
+    adminSubtitle:
+      'پوشه ریشه سیستم محلی خود را ثبت کنید، زیرپوشه‌های پروژه را اسکن و به پروژه‌های سامانه نگاشت دهید، یا از روی پوشه‌های جدید پیشنهاد پروژه برای تأیید کارشناس ثبت کنید.',
+    sectionFolderRoots: '۱. پوشه‌های ریشه سیستم کاربر',
+    sectionFolderMappings: '۲. کشف زیرپوشه‌ها و نگاشت به پروژه‌های سامانه',
+    sectionApprovalQueue: '۳. صف تأیید کارشناس (پروژه‌های پیشنهادی از وب و پوشه محلی)',
+    sectionOcrEngine: '۴. موتور OCR هیبریدی یکپارچه‌شده (pdf_ocr_hybrid.py v5.4.0)',
+    rootLabel: 'عنوان پوشه ریشه',
+    rootPath: 'مسیر محلی در سیستم کاربر',
+    osPlatform: 'سیستم‌عامل',
+    ocrMode: 'حالت OCR هیبریدی',
+    addRootBtn: 'افزودن پوشه ریشه',
+    deleteBtn: 'حذف',
+    noRootsYet: 'هنوز پوشه ریشه‌ای ثبت نشده است. یک مسیر مانند D:\\Projects\\IT اضافه کنید.',
+    pickLocalDirBtn: 'انتخاب پوشه از سیستم محلی (اسکن زیرپوشه‌ها)',
+    manualFoldersLabel: 'یا واردکردن نام زیرپوشه‌ها (با کاما یا خط جدید جدا کنید)',
+    syncFoldersBtn: 'همگام‌سازی زیرپوشه‌ها',
+    selectRootFirst: 'پوشه ریشه انتخاب‌شده',
+    colFolder: 'نام پوشه و مسیر',
+    colFiles: 'فایل‌ها / PDF',
+    colMappingStatus: 'وضعیت نگاشت',
+    colMapAction: 'عملیات نگاشت یا ایجاد پروژه',
+    mapToExisting: 'نگاشت به پروژه موجود...',
+    mapBtn: 'نگاشت',
+    unmapBtn: 'لغو نگاشت',
+    proposeFromFolderBtn: 'پیشنهاد پروژه جدید از این پوشه',
+    noMappingsYet:
+      'هیچ زیرپوشه‌ای برای این ریشه ثبت نشده است. پوشه محلی خود را انتخاب کنید یا نام زیرپوشه‌ها را وارد نمایید.',
+    approvalEmpty: 'در حال حاضر پروژه پیشنهادی در صف انتظار کارشناس وجود ندارد.',
+    approveBtn: 'تأیید کارشناس',
+    rejectBtn: 'رد پیشنهاد',
+    reviewNotePlaceholder: 'یادداشت کارشناس (اختیاری)...',
+    readonlyQueueNote:
+      'شما فقط پیشنهادهای خودتان را می‌بینید. تأیید یا رد نهایی نیازمند نقش کارشناس/مدیر مجاز است.',
+    ocrProfileLoading: 'در حال خواندن مشخصات موتور OCR هیبریدی...',
+    ocrRuntimeHint:
+      'توجه: در محیط پیش‌نمایش لینوکس، PyMuPDF و Tesseract نصب نیستند؛ اجرای کامل OCR روی سیستم ویندوز با پکیج‌های src/ai/requirements.txt انجام می‌شود.',
+    // Workspace Tabs
+    tabOverview: 'نمای ۳۶۰ درجه',
+    tabCopilot: 'دستیار هوشمند (RAG)',
+    tabDocuments: 'اسناد و OCR',
+    tabActions: 'اقدامات',
+    tabMeetings: 'جلسات و صوت',
+    tabContracts: 'قراردادها',
+    tabGovernance: 'ریسک و کارتابل هوشمند',
+    tabReports: 'گزارش و ارائه',
+    runScanBtn: 'اجرای پایش ریسک و تعارض',
+    runningScanBtn: 'در حال پایش...',
+    askBrainBtn: 'پرسش از مغز پروژه',
+    dismiss: 'بستن',
+    projectGraphTitle: 'گراف دانش پروژه',
+    projectGraphDesc: 'گره‌های مجاز متصل‌کننده قراردادها، اسناد، جلسات، اقدامات و ریسک‌ها.',
+    projectProfileTitle: 'شناسنامه پروژه',
+    classification: 'رده‌بندی',
+    linkedContracts: 'تعداد قراردادها',
+    localFolderMapped: 'پوشه محلی نگاشت‌شده',
+    notAssigned: 'تعیین نشده',
+    authorizedMembers: 'اعضای مجاز پروژه',
+    // Copilot
+    copilotTitle: 'مغز دیجیتال پروژه — احراز مجوز پیش از بازیابی',
+    copilotDesc:
+      'ابتدا سیاست RBAC/ABAC بررسی می‌شود، سپس فقط قطعات مجاز بازیابی شده و ارجاعات پیش از نمایش مجدداً اعتبارسنجی می‌شوند.',
+    permittedDocs: 'سند مجاز',
+    askPlaceholder: 'پرسش خود را به فارسی یا انگلیسی درباره وضعیت، ریسک، تعارض اسناد، قرارداد یا جلسات بنویسید...',
+    queryBrainBtn: 'ارسال پرسش',
+    analyzingBtn: 'در حال تحلیل...',
+    copilotEmpty: 'یک پرسش ارسال کنید تا بازیابی معنایی مبتنی بر مجوز روی اسناد این پروژه اجرا شود.',
+    verifiedCitations: 'منابع و ارجاعات تأییدشده',
+    // Documents
+    ingestDocTitle: 'ثبت و نمایه‌سازی سند جدید',
+    docTitleLabel: 'عنوان سند',
+    docFormatLabel: 'قالب سند',
+    docFileNameLabel: 'نام فایل منبع',
+    docContentLabel: 'متن استخراج‌شده سند (یا خروجی OCR هیبریدی)',
+    docContentPlaceholder:
+      'متن نامه، قرارداد، صورت‌جلسه یا خروجی pdf_ocr_hybrid.py را وارد کنید. هش SHA-256 برای جلوگیری از تکرار محاسبه می‌شود.',
+    ingestBtn: 'ثبت، هش و نمایه‌سازی',
+    ingestingBtn: 'در حال هش و نمایه‌سازی...',
+    authorizedDocsTitle: 'اسناد مجاز پروژه',
+    authorizedDocsMeta: 'جلوگیری از تکرار با SHA-256 · فیلتر سطح دسترسی',
+    noDocsYet: 'سندی تحت سطح دسترسی فعلی شما وجود ندارد. از فرم کناری یک سند ثبت کنید.',
+    // Actions
+    actionTitleLabel: 'عنوان اقدام',
+    actionOwnerLabel: 'مسئول (خالی ← ثبت در کارتابل هوشمند)',
+    actionDueLabel: 'سررسید',
+    actionSourceLabel: 'منبع',
+    addBtn: 'افزودن',
+    colAction: 'اقدام',
+    colOwner: 'مسئول',
+    colDue: 'سررسید',
+    colProvenance: 'منشأ',
+    colGovernance: 'حاکمیت',
+    unassigned: 'بدون مسئول',
+    approveCandidateBtn: 'تأیید اقدام پیشنهادی AI',
+    approvedLabel: 'تأییدشده',
+    noActionsYet: 'هنوز اقدامی ثبت نشده است.',
+    // Meetings
+    analyzeMeetingTitle: 'تحلیل صورت‌جلسه و رونوشت صوتی',
+    meetingTitleLabel: 'عنوان جلسه',
+    meetingDateLabel: 'تاریخ (خالی ← کارتابل هوشمند)',
+    meetingAudioLabel: 'فایل صوتی مرجع',
+    meetingAttendeesLabel: 'حاضرین (خالی ← کارتابل هوشمند)',
+    meetingTranscriptLabel: 'متن رونوشت یا خلاصه جلسه',
+    analyzeMeetingBtn: 'تحلیل و استخراج تصمیمات',
+    analyzingMeetingBtn: 'در حال استخراج...',
+    recordedMeetingsTitle: 'جلسات ثبت‌شده و تصمیمات',
+    decisionsLabel: 'تصمیمات استخراج‌شده',
+    noMeetingsYet: 'هنوز جلسه‌ای ثبت نشده است.',
+    // Contracts
+    registerContractTitle: 'ثبت قرارداد (پروژه نوع B)',
+    contractNoLabel: 'شماره قرارداد',
+    contractTitleLabel: 'موضوع قرارداد',
+    contractValueLabel: 'مبلغ قرارداد',
+    contractExpiryLabel: 'تاریخ پایان قرارداد',
+    guaranteeExpiryLabel: 'انقضای ضمانت‌نامه (خالی ← کارتابل)',
+    registerContractBtn: 'ثبت قرارداد',
+    contractsListTitle: 'قراردادها، ضمانت‌نامه‌ها و تحویل‌دادنی‌ها',
+    noContractsInternal:
+      'پروژه‌های داخلی (نوع A) نیازی به قرارداد ندارند؛ در صورت نیاز می‌توانید قرارداد الحاقی ثبت کنید.',
+    noContractsOutsourced: 'هنوز قراردادی برای این پروژه برون‌سپاری ثبت نشده است.',
+    // Governance (Risks & Worklist)
+    risksTitle: 'ریسک‌های شناسایی‌شده (۷ دسته SPS)',
+    confirmRiskBtn: 'تأیید ریسک',
+    dismissRiskBtn: 'رد کردن',
+    noRisksYet: 'هنوز ریسکی شناسایی نشده است. دکمه «پایش ریسک و تعارض» را اجرا کنید.',
+    worklistTitle: 'کارتابل هوشمند بازبینی انسانی (Smart Worklist)',
+    resolveNotePlaceholder: 'توضیح رفع ابهام برای ثبت در لاگ ممیزی...',
+    resolveBtn: 'رفع و ثبت در ممیزی',
+    noWorklistYet: 'مورد باز در کارتابل هوشمند وجود ندارد.',
+    // Reports
+    generateReportTitle: 'تولید گزارش مدیریتی و ساختار ارائه',
+    reportTypeLabel: 'نوع گزارش',
+    outputFormatLabel: 'قالب خروجی',
+    generateReportBtn: 'تولید گزارش مبتنی بر شواهد',
+    generatingReportBtn: 'در حال تولید گزارش...',
+    savedReportsTitle: 'گزارش‌های تولیدشده',
+    downloadMdBtn: 'دانلود Markdown',
+    noReportsYet: 'هنوز گزارشی برای این پروژه تولید نشده است.',
+    // Architecture View
+    archTitle: 'معماری هدف مصوب (ADR-011 & ADR-012) در برابر محیط پیش‌نمایش',
+    archSubtitle:
+      'این جدول معماری مصوب اسناد پروژه را شفاف و بدون مغالطه از نمونه پیش‌نمایش ابری تفکیک می‌کند.',
+    archColLayer: 'لایه',
+    archColApproved: 'معماری مصوب هدف (اسناد پروژه)',
+    archColPreview: 'محیط پیش‌نمایش فعلی (AI Studio)',
+    archColRole: 'مسئولیت',
+    // Banners / messages
+    msgProposalCreated:
+      'پیشنهاد پروژه ثبت شد و در صف «تأیید کارشناس» قرار گرفت. از بخش مدیریت پوشه‌ها و تأیید کارشناس می‌توانید آن را بررسی کنید.',
+  },
+  en: {
+    brandShort: 'Project Intelligence',
+    brandFull: 'Enterprise IT Project Intelligence Copilot',
+    brandTagline: 'Enterprise Project Governance & Digital Brain',
+    signInTitle: 'Sign in to Project Intelligence',
+    signInSubtitle:
+      'Access permission-scoped Project Digital Brains, local folder mapping, contract & meeting intelligence, Smart Worklist, and citation-backed RAG.',
+    signInButton: 'Sign in with Google',
+    signInSecurityNote:
+      'Security invariant: Authorization First → Retrieval Second → LLM Third. New users default to least-privileged ProjectMember.',
+    initializing: 'Initializing workspace...',
+    signOut: 'Sign out',
+    navPortfolio: 'Executive Portfolio',
+    navAdminFolders: 'Local Folders & Expert Approval',
+    navArchitecture: 'Target Architecture & ADRs',
+    sidebarBrains: 'Project Digital Brains',
+    rolePolicyTitle: 'Assigned Policy Role (Read-only)',
+    rolePolicyNote:
+      'Self-service role elevation is blocked (SEC-002). Confidential project content requires explicit project membership.',
+    expertBadge: 'Expert Approval Authorized',
+    newProjectBtn: 'Propose New Project',
+    breadcrumbPortfolio: 'Portfolio',
+    breadcrumbAdmin: 'Local Folders & Expert Approval',
+    breadcrumbArch: 'Target Architecture & ADRs',
+    langSwitchLabel: 'Switch language',
+    kpiProjects: 'Authorized Projects',
+    kpiDelayed: 'Delayed / Blocked Actions',
+    kpiRisks: 'Active Risks',
+    kpiWorklist: 'Smart Worklist Queue',
+    kpiContracts: 'Near-Expiry Contracts',
+    filterAll: 'All Projects',
+    filterInternal: 'Internal (Type A)',
+    filterOutsourced: 'Outsourced (Type B)',
+    searchPlaceholder: 'Filter by name, code, department, or contractor...',
+    loadingPortfolio: 'Loading authorized portfolio...',
+    loadingProject: 'Loading Project 360 Digital Brain...',
+    emptyProjectsTitle: 'No projects in your workspace yet',
+    emptyProjectsDesc:
+      'Propose a Type A (Internal) or Type B (Outsourced) project via Web or Local Folder discovery, or load synthetic enterprise fixtures.',
+    seedButton: 'Load Sample Fixtures (Synthetic)',
+    seedingButton: 'Indexing Sample Projects...',
+    createBlankBtn: 'Propose New Project',
+    colProject: 'Project',
+    colTypeScope: 'Type & Scope',
+    colApprovalSource: 'Approval & Channel',
+    colStatus: 'Execution Status',
+    colProgress: 'Progress',
+    colDocs: 'Docs',
+    colDelayed: 'Delayed',
+    colRisksWorklist: 'Risks / Worklist',
+    modalTitle: 'Propose New Project (Web Channel)',
+    modalSubtitle:
+      'Submitted projects enter Pending Expert Approval until reviewed and activated by an authorized expert.',
+    projectCode: 'Project Code',
+    projectName: 'Project Name',
+    projectType: 'Project Type',
+    accessScope: 'Access Scope',
+    department: 'Department',
+    sponsor: 'Executive Sponsor',
+    jiraKeys: 'Jira Project Keys (Type A)',
+    internalBudget: 'Internal Budget (No Contract Required)',
+    contractorName: 'Primary Contractor (Type B)',
+    localFolderOptional: 'Local Folder Path (Optional)',
+    summary: 'Summary & Scope',
+    cancel: 'Cancel',
+    submitting: 'Submitting...',
+    submitProposal: 'Submit for Expert Approval',
+    adminTitle: 'User Local Folder Roots, Project Mapping & Expert Approval Queue',
+    adminSubtitle:
+      'Register your local root folder, scan & map subfolders to system projects, or propose new projects from unmapped folders for Expert approval.',
+    sectionFolderRoots: '1. User Local System Folder Roots',
+    sectionFolderMappings: '2. Subfolder Discovery & Project Mapping',
+    sectionApprovalQueue: '3. Expert Approval Queue (Web & Local Folder Proposals)',
+    sectionOcrEngine: '4. Integrated Hybrid OCR Engine (pdf_ocr_hybrid.py v5.4.0)',
+    rootLabel: 'Root Label',
+    rootPath: 'Local System Root Path',
+    osPlatform: 'OS Platform',
+    ocrMode: 'Hybrid OCR Mode',
+    addRootBtn: 'Add Folder Root',
+    deleteBtn: 'Delete',
+    noRootsYet: 'No local root folder registered yet. Add a path such as D:\\Projects\\IT.',
+    pickLocalDirBtn: 'Pick Local Folder (Scan Subfolders)',
+    manualFoldersLabel: 'Or enter subfolder names (comma or newline separated)',
+    syncFoldersBtn: 'Sync Subfolders',
+    selectRootFirst: 'Active Root Folder',
+    colFolder: 'Folder & Full Path',
+    colFiles: 'Files / PDFs',
+    colMappingStatus: 'Mapping Status',
+    colMapAction: 'Map to Existing or Propose Project',
+    mapToExisting: 'Select existing project...',
+    mapBtn: 'Map',
+    unmapBtn: 'Unmap',
+    proposeFromFolderBtn: 'Propose New Project',
+    noMappingsYet:
+      'No subfolders discovered under this root yet. Pick a local directory or enter subfolder names above.',
+    approvalEmpty: 'No project proposals are currently waiting for Expert approval.',
+    approveBtn: 'Approve',
+    rejectBtn: 'Reject',
+    reviewNotePlaceholder: 'Expert review note (optional)...',
+    readonlyQueueNote:
+      'Showing your own submitted proposals. Final approval requires Expert Reviewer authorization.',
+    ocrProfileLoading: 'Inspecting integrated Hybrid OCR profile...',
+    ocrRuntimeHint:
+      'Note: PyMuPDF and Tesseract are not installed in this Linux preview container; full OCR execution runs on the Windows workstation using src/ai/requirements.txt.',
+    tabOverview: 'Project 360',
+    tabCopilot: 'Executive Copilot',
+    tabDocuments: 'Documents & OCR',
+    tabActions: 'Actions',
+    tabMeetings: 'Meetings',
+    tabContracts: 'Contracts',
+    tabGovernance: 'Risks & Worklist',
+    tabReports: 'Reports',
+    runScanBtn: 'Run Risk & Conflict Scan',
+    runningScanBtn: 'Running Scan...',
+    askBrainBtn: 'Ask Project Brain',
+    dismiss: 'Dismiss',
+    projectGraphTitle: 'Project Knowledge Graph',
+    projectGraphDesc: 'Authorized nodes linking contracts, documents, meetings, actions, and risks.',
+    projectProfileTitle: 'Project Profile',
+    classification: 'Classification',
+    linkedContracts: 'Linked Contracts',
+    localFolderMapped: 'Mapped Local Folder',
+    notAssigned: 'Not assigned',
+    authorizedMembers: 'Authorized Members',
+    copilotTitle: 'Authorization-First Project Digital Brain',
+    copilotDesc:
+      'Evaluates RBAC/ABAC policy before vector retrieval, grounds answers in permitted chunks, and revalidates every citation.',
+    permittedDocs: 'permitted source document(s)',
+    askPlaceholder: 'Ask in Persian or English about schedule, risks, contradictions, contracts, or meetings...',
+    queryBrainBtn: 'Query Brain',
+    analyzingBtn: 'Analyzing...',
+    copilotEmpty: 'Submit a question above to run Authorization-First semantic retrieval across permitted project knowledge.',
+    verifiedCitations: 'Verified Source Citations',
+    ingestDocTitle: 'Ingest & Index Document',
+    docTitleLabel: 'Title',
+    docFormatLabel: 'Format',
+    docFileNameLabel: 'Source File Name',
+    docContentLabel: 'Extracted Document Content (or Hybrid OCR Output)',
+    docContentPlaceholder:
+      'Paste letter, contract clause, or pdf_ocr_hybrid.py output. SHA-256 deduplication and chunking run before indexing.',
+    ingestBtn: 'Ingest & Index Document',
+    ingestingBtn: 'Hashing & Indexing...',
+    authorizedDocsTitle: 'Authorized Project Documents',
+    authorizedDocsMeta: 'SHA-256 deduplicated · Scope filtered',
+    noDocsYet: 'No documents visible under your current access role. Ingest a document to index it.',
+    actionTitleLabel: 'Action Title',
+    actionOwnerLabel: 'Owner (blank → triggers Worklist)',
+    actionDueLabel: 'Due Date',
+    actionSourceLabel: 'Source',
+    addBtn: 'Add',
+    colAction: 'Action',
+    colOwner: 'Owner',
+    colDue: 'Due Date',
+    colProvenance: 'Provenance',
+    colGovernance: 'Governance',
+    unassigned: 'Unassigned',
+    approveCandidateBtn: 'Approve AI Candidate',
+    approvedLabel: 'Approved',
+    noActionsYet: 'No actions tracked yet.',
+    analyzeMeetingTitle: 'Analyze Meeting / Speech Transcript',
+    meetingTitleLabel: 'Meeting Title',
+    meetingDateLabel: 'Date (blank → Worklist)',
+    meetingAudioLabel: 'Audio Ref (wav/mp3/m4a)',
+    meetingAttendeesLabel: 'Attendees (blank → Worklist)',
+    meetingTranscriptLabel: 'Transcript / Minutes',
+    analyzeMeetingBtn: 'Analyze & Extract Intelligence',
+    analyzingMeetingBtn: 'Extracting...',
+    recordedMeetingsTitle: 'Recorded Meetings & Decisions',
+    decisionsLabel: 'Extracted Decisions',
+    noMeetingsYet: 'No meetings recorded yet.',
+    registerContractTitle: 'Register Contract (Type B)',
+    contractNoLabel: 'Contract Number',
+    contractTitleLabel: 'Contract Title',
+    contractValueLabel: 'Contract Value',
+    contractExpiryLabel: 'Expiry Date',
+    guaranteeExpiryLabel: 'Guarantee Expiry (blank → Worklist)',
+    registerContractBtn: 'Register Contract',
+    contractsListTitle: 'Contracts, Guarantees & Deliverables',
+    noContractsInternal:
+      'Internal projects (Type A) do not require contracts; register one only if an external vendor addendum applies.',
+    noContractsOutsourced: 'No contracts registered for this outsourced project yet.',
+    risksTitle: 'Detected Risks (7 SPS Categories)',
+    confirmRiskBtn: 'Confirm',
+    dismissRiskBtn: 'Dismiss',
+    noRisksYet: 'No risks detected yet. Run Risk & Conflict Scan above.',
+    worklistTitle: 'Smart Worklist (Human Review Queue)',
+    resolveNotePlaceholder: 'Resolution note for audit trail...',
+    resolveBtn: 'Resolve & Audit',
+    noWorklistYet: 'No open Smart Worklist items.',
+    generateReportTitle: 'Generate Grounded Report / Presentation',
+    reportTypeLabel: 'Report Type',
+    outputFormatLabel: 'Output Format',
+    generateReportBtn: 'Generate Evidence-Backed Report',
+    generatingReportBtn: 'Generating...',
+    savedReportsTitle: 'Generated Reports',
+    downloadMdBtn: 'Download Markdown',
+    noReportsYet: 'No reports generated for this project yet.',
+    archTitle: 'Approved Target Architecture (ADR-011 & ADR-012) vs. Live Preview',
+    archSubtitle:
+      'Separates the approved offline-first target architecture from the synthetic cloud preview runtime.',
+    archColLayer: 'Layer',
+    archColApproved: 'Approved Target Architecture',
+    archColPreview: 'Live Preview Runtime (AI Studio)',
+    archColRole: 'Responsibility',
+    msgProposalCreated:
+      'Project proposal submitted and queued for Expert Approval. Review it under Local Folders & Expert Approval.',
+  },
+} as const;
+
+export type TranslationKey = keyof typeof DICTIONARY.fa;
+
+const ENUM_LABELS: Record<Locale, Record<string, Record<string, string>>> = {
+  fa: {
+    role: {
+      ProjectMember: 'عضو پروژه (حداقل دسترسی)',
+      ProjectManager: 'مدیر پروژه',
+      DepartmentManager: 'مدیر واحد',
+      Executive: 'مدیر ارشد',
+      SystemAdmin: 'مدیر سامانه',
+    },
+    projectType: {
+      Internal: 'داخلی (نوع A)',
+      Outsourced: 'برون‌سپاری (نوع B)',
+    },
+    scope: {
+      Personal: 'شخصی',
+      Project: 'پروژه',
+      Department: 'واحد',
+      Organization: 'سازمانی',
+      System: 'سیستمی',
+    },
+    approval: {
+      PendingApproval: 'در انتظار تأیید کارشناس',
+      Approved: 'تأییدشده',
+      Rejected: 'ردشده',
+    },
+    sourceChannel: {
+      Web: 'وب‌سایت',
+      LocalFolder: 'پوشه محلی',
+    },
+    mappingStatus: {
+      Unmapped: 'نگاشت‌نشده',
+      Mapped: 'نگاشت‌شده',
+      PendingProjectApproval: 'در انتظار تأیید پروژه',
+    },
+    status: {
+      Active: 'فعال',
+      AtRisk: 'در معرض ریسک',
+      OnHold: 'متوقف',
+      Completed: 'تکمیل‌شده',
+      Open: 'باز',
+      InProgress: 'در حال انجام',
+      Blocked: 'مسدود',
+      Delayed: 'دارای تأخیر',
+      Cancelled: 'لغوشده',
+      NearExpiry: 'نزدیک به انقضا',
+      Expired: 'منقضی',
+      AmendmentPending: 'در انتظار الحاقیه',
+      Candidate: 'پیشنهادی AI',
+      Confirmed: 'تأییدشده',
+      Dismissed: 'ردشده',
+      Resolved: 'رفع‌شده',
+      Grounded: 'مبتنی بر شواهد',
+      InsufficientEvidence: 'شواهد ناکافی',
+    },
+    ocrMode: {
+      auto: 'خودکار (Native + OCR انتخابی)',
+      full: 'کامل (همه صفحات Native + OCR)',
+      off: 'غیرفعال (فقط Native)',
+    },
+  },
+  en: {
+    role: {
+      ProjectMember: 'Project Member (Least Privilege)',
+      ProjectManager: 'Project Manager',
+      DepartmentManager: 'Department Manager',
+      Executive: 'Executive',
+      SystemAdmin: 'System Admin',
+    },
+    projectType: {
+      Internal: 'Internal (Type A)',
+      Outsourced: 'Outsourced (Type B)',
+    },
+    scope: {
+      Personal: 'Personal',
+      Project: 'Project',
+      Department: 'Department',
+      Organization: 'Organization',
+      System: 'System',
+    },
+    approval: {
+      PendingApproval: 'Pending Expert Approval',
+      Approved: 'Approved',
+      Rejected: 'Rejected',
+    },
+    sourceChannel: {
+      Web: 'Website',
+      LocalFolder: 'Local Folder',
+    },
+    mappingStatus: {
+      Unmapped: 'Unmapped',
+      Mapped: 'Mapped',
+      PendingProjectApproval: 'Pending Project Approval',
+    },
+    status: {
+      Active: 'Active',
+      AtRisk: 'At Risk',
+      OnHold: 'On Hold',
+      Completed: 'Completed',
+      Open: 'Open',
+      InProgress: 'In Progress',
+      Blocked: 'Blocked',
+      Delayed: 'Delayed',
+      Cancelled: 'Cancelled',
+      NearExpiry: 'Near Expiry',
+      Expired: 'Expired',
+      AmendmentPending: 'Amendment Pending',
+      Candidate: 'AI Candidate',
+      Confirmed: 'Confirmed',
+      Dismissed: 'Dismissed',
+      Resolved: 'Resolved',
+      Grounded: 'Grounded',
+      InsufficientEvidence: 'Insufficient Evidence',
+    },
+    ocrMode: {
+      auto: 'Auto (Native + Selective OCR)',
+      full: 'Full (Native + OCR All Pages)',
+      off: 'Off (Native Text Only)',
+    },
+  },
+};
+
+interface LocaleContextValue {
+  locale: Locale;
+  dir: 'rtl' | 'ltr';
+  setLocale: (loc: Locale) => void;
+  toggleLocale: () => void;
+  t: (key: TranslationKey) => string;
+  label: (group: keyof typeof ENUM_LABELS.fa, code: string) => string;
+}
+
+const LocaleContext = createContext<LocaleContextValue | null>(null);
+
+export function LocaleProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved === 'en' || saved === 'fa') return saved;
+    } catch {
+      // ignore storage restrictions
+    }
+    return 'fa';
+  });
+
+  const dir: 'rtl' | 'ltr' = locale === 'fa' ? 'rtl' : 'ltr';
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = dir;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, locale);
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [locale, dir]);
+
+  function setLocale(next: Locale) {
+    setLocaleState(next);
+  }
+
+  function toggleLocale() {
+    setLocaleState((prev) => (prev === 'fa' ? 'en' : 'fa'));
+  }
+
+  function t(key: TranslationKey): string {
+    return DICTIONARY[locale][key] ?? DICTIONARY.en[key] ?? key;
+  }
+
+  function label(group: keyof typeof ENUM_LABELS.fa, code: string): string {
+    return ENUM_LABELS[locale][group]?.[code] ?? code;
+  }
+
+  return (
+    <LocaleContext.Provider value={{ locale, dir, setLocale, toggleLocale, t, label }}>
+      {children}
+    </LocaleContext.Provider>
+  );
+}
+
+export function useLocale(): LocaleContextValue {
+  const ctx = useContext(LocaleContext);
+  if (!ctx) {
+    throw new Error('useLocale must be used inside LocaleProvider');
+  }
+  return ctx;
+}

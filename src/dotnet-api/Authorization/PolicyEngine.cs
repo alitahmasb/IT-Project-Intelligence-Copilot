@@ -11,9 +11,10 @@ public sealed record UserPrincipal(
 );
 
 /// <summary>
-/// Enforces RBAC + ABAC policy checks (ADR-009) BEFORE retrieval or LLM calls:
+/// Enforces RBAC + ABAC policy checks (ADR-009, SEC-004) BEFORE retrieval or LLM calls:
 /// Authorization First -> Retrieval Second -> LLM Third.
 /// Fails closed if caller identity or resource metadata is missing.
+/// SystemAdmin does NOT implicitly gain read access to confidential project content.
 /// </summary>
 public interface IAuthorizationPolicyEngine
 {
@@ -41,9 +42,10 @@ public sealed class AuthorizationPolicyEngine : IAuthorizationPolicyEngine
         return resourceScope switch
         {
             AccessScope.Personal => string.Equals(actor.Uid, resourceOwnerUid, StringComparison.Ordinal),
-            AccessScope.Project => isProjectMember || string.Equals(actor.Uid, resourceOwnerUid, StringComparison.Ordinal) || actor.Role is "Executive" or "SystemAdmin",
-            AccessScope.Department => string.Equals(actor.Department, resourceDepartment, StringComparison.OrdinalIgnoreCase) && actor.Role is "DepartmentManager" or "Executive" or "SystemAdmin",
-            AccessScope.Organization => actor.Role is "Executive" or "SystemAdmin",
+            AccessScope.Project => isProjectMember || string.Equals(actor.Uid, resourceOwnerUid, StringComparison.Ordinal),
+            AccessScope.Department => string.Equals(actor.Department, resourceDepartment, StringComparison.OrdinalIgnoreCase)
+                && actor.Role is "DepartmentManager" or "Executive",
+            AccessScope.Organization => actor.Role == "Executive",
             AccessScope.System => actor.Role == "SystemAdmin",
             _ => false
         };

@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   Check,
+  ClipboardCheck,
   Download,
+  FileSpreadsheet,
   FileText,
   GitBranch,
   MessageSquare,
@@ -9,12 +12,10 @@ import {
   Plus,
   Send,
   ShieldCheck,
-  AlertTriangle,
-  ClipboardCheck,
-  FileSpreadsheet,
   Users,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import type {
   AccessScope,
   ActionStatus,
@@ -50,18 +51,21 @@ function statusTextTone(status: string): string {
     case 'Confirmed':
     case 'Resolved':
     case 'Grounded':
+    case 'Approved':
       return 'text-emerald-700';
     case 'Delayed':
     case 'Blocked':
     case 'Critical':
     case 'AtRisk':
     case 'Expired':
+    case 'Rejected':
       return 'text-red-700';
     case 'InProgress':
     case 'NearExpiry':
     case 'High':
     case 'Candidate':
     case 'InsufficientEvidence':
+    case 'PendingApproval':
       return 'text-amber-700';
     default:
       return 'text-slate-600';
@@ -74,6 +78,7 @@ interface Props {
 }
 
 export function ProjectWorkspace({ data, onRefresh }: Props) {
+  const { locale, t, label } = useLocale();
   const { project } = data;
   const [tab, setTab] = useState<WorkspaceTab>('overview');
   const [banner, setBanner] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
@@ -142,15 +147,15 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
     setRunningBgAi(true);
     setBanner(null);
     try {
-      const res = await apiRequest<{
-        risksAdded: number;
-        worklistAdded: number;
-      }>(`/api/v1/projects/${project.id}/background-analysis`, {
-        method: 'POST',
-      });
+      const res = await apiRequest<{ risksAdded: number; worklistAdded: number }>(
+        `/api/v1/projects/${project.id}/background-analysis`,
+        { method: 'POST' }
+      );
       await onRefresh();
       showInfo(
-        `Background intelligence scan completed: ${res.risksAdded} candidate risk(s) and ${res.worklistAdded} Smart Worklist item(s) surfaced for human review.`
+        locale === 'fa'
+          ? `پایش هوشمند انجام شد: ${res.risksAdded} ریسک پیشنهادی و ${res.worklistAdded} مورد کارتابل هوشمند برای بازبینی انسانی ثبت شد.`
+          : `Background intelligence scan completed: ${res.risksAdded} candidate risk(s) and ${res.worklistAdded} Smart Worklist item(s) surfaced.`
       );
     } catch (err: any) {
       showError(err.message || 'Background analysis failed.');
@@ -205,8 +210,9 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
       });
       if (res.duplicate) {
         showInfo(
-          res.message ||
-            `Duplicate SHA-256 detected (${res.sha256Hash?.slice(0, 12)}...). Skipped duplicate indexing.`
+          locale === 'fa'
+            ? `سند تکراری با هش SHA-256 یکسان (${res.sha256Hash?.slice(0, 12)}...) در این پروژه شناسایی شد و از نمایه‌سازی مجدد صرف‌نظر گردید.`
+            : res.message || `Duplicate SHA-256 detected (${res.sha256Hash?.slice(0, 12)}...).`
         );
       } else {
         setDocTitle('');
@@ -214,7 +220,9 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
         setDocContent('');
         await onRefresh();
         showInfo(
-          `Document indexed: ${res.chunkCount ?? 0} chunk(s) extracted and ${res.embeddedCount ?? 0} vector embedding(s) stored.`
+          locale === 'fa'
+            ? `سند ثبت و نمایه‌سازی شد: ${res.chunkCount ?? 0} قطعه استخراج و ${res.embeddedCount ?? 0} بردار ذخیره گردید.`
+            : `Document indexed: ${res.chunkCount ?? 0} chunk(s) extracted and ${res.embeddedCount ?? 0} embedding(s) stored.`
         );
       }
     } catch (err: any) {
@@ -245,8 +253,12 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
       await onRefresh();
       showInfo(
         actionOwner.trim()
-          ? 'Action recorded and linked to project.'
-          : 'Action recorded without owner; a Missing Action Owner item was queued in Smart Worklist.'
+          ? locale === 'fa'
+            ? 'اقدام ثبت و به پروژه متصل شد.'
+            : 'Action recorded and linked to project.'
+          : locale === 'fa'
+            ? 'اقدام بدون مسئول ثبت شد و مورد «اقدام بدون مسئول» در کارتابل هوشمند ایجاد گردید.'
+            : 'Action recorded without owner; queued in Smart Worklist.'
       );
     } catch (err: any) {
       showError(err.message || 'Unable to create action.');
@@ -273,7 +285,11 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
     try {
       await apiRequest(`/api/v1/actions/${actionId}/approve`, { method: 'POST' });
       await onRefresh();
-      showInfo('AI-extracted action candidate approved as an authoritative project record.');
+      showInfo(
+        locale === 'fa'
+          ? 'اقدام پیشنهادی هوش مصنوعی به‌عنوان رکورد مصوب پروژه تأیید شد.'
+          : 'AI-extracted action candidate approved as an authoritative project record.'
+      );
     } catch (err: any) {
       showError(err.message || 'Unable to approve action.');
     }
@@ -308,7 +324,9 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
       setMeetingTranscript('');
       await onRefresh();
       showInfo(
-        `Meeting analyzed: ${res.extracted.decisionsCount} decision(s), ${res.extracted.candidateActionsCount} candidate action(s), and ${res.extracted.worklistItemsCreated} Smart Worklist item(s) extracted.`
+        locale === 'fa'
+          ? `جلسه تحلیل شد: ${res.extracted.decisionsCount} تصمیم، ${res.extracted.candidateActionsCount} اقدام پیشنهادی و ${res.extracted.worklistItemsCreated} مورد کارتابل هوشمند استخراج گردید.`
+          : `Meeting analyzed: ${res.extracted.decisionsCount} decision(s), ${res.extracted.candidateActionsCount} candidate action(s), and ${res.extracted.worklistItemsCreated} worklist item(s).`
       );
     } catch (err: any) {
       showError(err.message || 'Meeting analysis failed.');
@@ -339,7 +357,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
       setContractExpiry('');
       setGuaranteeExpiry('');
       await onRefresh();
-      showInfo('Contract registered under project.');
+      showInfo(locale === 'fa' ? 'قرارداد با موفقیت ثبت شد.' : 'Contract registered under project.');
     } catch (err: any) {
       showError(err.message || 'Unable to register contract.');
     } finally {
@@ -363,7 +381,11 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
   async function handleResolveWorklist(itemId: number) {
     const note = (resolutionNotes[itemId] || '').trim();
     if (!note) {
-      showError('Enter a resolution note before closing this Smart Worklist item.');
+      showError(
+        locale === 'fa'
+          ? 'پیش از بستن مورد کارتابل هوشمند، توضیح رفع ابهام را وارد کنید.'
+          : 'Enter a resolution note before closing this Smart Worklist item.'
+      );
       return;
     }
     setBanner(null);
@@ -378,7 +400,11 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
         return next;
       });
       await onRefresh();
-      showInfo('Smart Worklist item resolved and recorded in the audit trail.');
+      showInfo(
+        locale === 'fa'
+          ? 'مورد کارتابل هوشمند رفع و در لاگ ممیزی ثبت شد.'
+          : 'Smart Worklist item resolved and recorded in the audit trail.'
+      );
     } catch (err: any) {
       showError(err.message || 'Unable to resolve worklist item.');
     }
@@ -389,16 +415,17 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
     setGeneratingReport(true);
     setBanner(null);
     try {
-      const created = await apiRequest<ReportRecord>(
-        `/api/v1/projects/${project.id}/reports`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ reportType, outputFormat }),
-        }
-      );
+      const created = await apiRequest<ReportRecord>(`/api/v1/projects/${project.id}/reports`, {
+        method: 'POST',
+        body: JSON.stringify({ reportType, outputFormat }),
+      });
       setSelectedReport(created);
       await onRefresh();
-      showInfo(`Report "${created.title}" generated from authorized project evidence.`);
+      showInfo(
+        locale === 'fa'
+          ? `گزارش «${created.title}» بر اساس شواهد مجاز تولید شد.`
+          : `Report "${created.title}" generated from authorized project evidence.`
+      );
     } catch (err: any) {
       showError(err.message || 'Report generation failed.');
     } finally {
@@ -419,16 +446,35 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
   const openWorklistCount = data.worklist.filter((w) => w.status === 'Open').length;
   const activeRisksCount = data.risks.filter((r) => r.reviewStatus !== 'Dismissed').length;
 
-  const tabs: Array<{ id: WorkspaceTab; label: string; count?: number }> = [
-    { id: 'overview', label: 'Project 360' },
-    { id: 'copilot', label: 'Executive Copilot' },
-    { id: 'documents', label: 'Documents', count: data.documents.length },
-    { id: 'actions', label: 'Actions', count: data.actions.length },
-    { id: 'meetings', label: 'Meetings', count: data.meetings.length },
-    { id: 'contracts', label: 'Contracts', count: data.contracts.length },
-    { id: 'governance', label: 'Risks & Worklist', count: openWorklistCount + activeRisksCount },
-    { id: 'reports', label: 'Reports', count: data.reports.length },
+  const tabs: Array<{ id: WorkspaceTab; labelText: string; count?: number }> = [
+    { id: 'overview', labelText: t('tabOverview') },
+    { id: 'copilot', labelText: t('tabCopilot') },
+    { id: 'documents', labelText: t('tabDocuments'), count: data.documents.length },
+    { id: 'actions', labelText: t('tabActions'), count: data.actions.length },
+    { id: 'meetings', labelText: t('tabMeetings'), count: data.meetings.length },
+    { id: 'contracts', labelText: t('tabContracts'), count: data.contracts.length },
+    {
+      id: 'governance',
+      labelText: t('tabGovernance'),
+      count: openWorklistCount + activeRisksCount,
+    },
+    { id: 'reports', labelText: t('tabReports'), count: data.reports.length },
   ];
+
+  const samplePrompts =
+    locale === 'fa'
+      ? [
+          `وضعیت فعلی و مهم‌ترین ریسک‌های پروژه ${project.name} چیست؟`,
+          'کدام اسناد با یکدیگر تعارض دارند؟',
+          'کدام اقدامات دارای تأخیر یا بدون مسئول هستند؟',
+          'خلاصه وضعیت قرارداد و ضمانت‌نامه‌ها را با ذکر منبع ارائه بده.',
+        ]
+      : [
+          `What is the current status and top risks of ${project.name}?`,
+          'Which documents contradict one another?',
+          'Which actions are delayed or missing owners?',
+          'Summarize contract and guarantee status with citations.',
+        ];
 
   return (
     <div className="space-y-6">
@@ -437,17 +483,19 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono">
-              <span>{project.code}</span>
+              <span className="bidi-ltr">{project.code}</span>
               <span aria-hidden="true">·</span>
-              <span>
-                {project.projectType === 'Internal'
-                  ? 'Type A — Internal Project'
-                  : 'Type B — Outsourced Project'}
-              </span>
+              <span>{label('projectType', project.projectType)}</span>
               <span aria-hidden="true">·</span>
               <span>{project.department}</span>
               <span aria-hidden="true">·</span>
-              <span>Scope: {project.accessScope}</span>
+              <span>{label('scope', project.accessScope)}</span>
+              <span aria-hidden="true">·</span>
+              <span className={`font-semibold ${statusTextTone(project.approvalStatus)}`}>
+                {label('approval', project.approvalStatus || 'Approved')}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{label('sourceChannel', project.sourceChannel || 'Web')}</span>
             </div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{project.name}</h1>
             {project.description && (
@@ -465,7 +513,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <Play className="w-3.5 h-3.5" />
-              {runningBgAi ? 'Running Scan...' : 'Run Risk & Conflict Scan'}
+              {runningBgAi ? t('runningScanBtn') : t('runScanBtn')}
             </button>
             <button
               type="button"
@@ -473,7 +521,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
               <MessageSquare className="w-3.5 h-3.5" />
-              Ask Project Brain
+              {t('askBrainBtn')}
             </button>
           </div>
         </div>
@@ -493,10 +541,10 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
               >
-                {item.label}
+                {item.labelText}
                 {typeof item.count === 'number' && (
                   <span
-                    className={`ml-1.5 font-mono tabular-nums ${
+                    className={`ms-1.5 font-mono tabular-nums ${
                       active ? 'text-slate-300' : 'text-slate-400'
                     }`}
                   >
@@ -523,7 +571,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             onClick={() => setBanner(null)}
             className="text-xs font-medium underline shrink-0"
           >
-            Dismiss
+            {t('dismiss')}
           </button>
         </div>
       )}
@@ -533,16 +581,16 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Status</div>
+              <div className="text-xs text-slate-500">{t('colStatus')}</div>
               <div className={`mt-1 text-lg font-semibold ${statusTextTone(project.status)}`}>
-                {project.status}
+                {label('status', project.status)}
               </div>
               <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-                Progress {project.progressPct}%
+                {t('colProgress')}: {project.progressPct}%
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Authorized Documents</div>
+              <div className="text-xs text-slate-500">{t('authorizedDocsTitle')}</div>
               <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900">
                 {data.documents.length}
               </div>
@@ -551,30 +599,31 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Tracked Actions</div>
+              <div className="text-xs text-slate-500">{t('tabActions')}</div>
               <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900">
                 {data.actions.length}
               </div>
               <div className="mt-1 text-xs text-red-700 font-mono tabular-nums">
                 {data.actions.filter((a) => a.status === 'Delayed' || a.status === 'Blocked').length}{' '}
-                delayed/blocked
+                {t('colDelayed')}
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Active Risks</div>
+              <div className="text-xs text-slate-500">{t('kpiRisks')}</div>
               <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900">
                 {activeRisksCount}
               </div>
               <div className="mt-1 text-xs text-amber-700 font-mono tabular-nums">
-                {data.risks.filter((r) => r.reviewStatus === 'Candidate').length} pending review
+                {data.risks.filter((r) => r.reviewStatus === 'Candidate').length}{' '}
+                {label('status', 'Candidate')}
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-xs text-slate-500">Smart Worklist</div>
+              <div className="text-xs text-slate-500">{t('kpiWorklist')}</div>
               <div className="mt-1 text-lg font-semibold font-mono tabular-nums text-slate-900">
                 {openWorklistCount}
               </div>
-              <div className="mt-1 text-xs text-slate-500">open items</div>
+              <div className="mt-1 text-xs text-slate-500">{label('status', 'Open')}</div>
             </div>
           </div>
 
@@ -584,25 +633,23 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                 <div>
                   <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                     <GitBranch className="w-4 h-4 text-slate-500" />
-                    Project Knowledge Graph
+                    {t('projectGraphTitle')}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Authorized nodes linking contracts, documents, meetings, actions, and risks.
-                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">{t('projectGraphDesc')}</p>
                 </div>
-                <span className="text-xs font-mono tabular-nums text-slate-500">
-                  {data.knowledgeGraph.nodes.length} nodes · {data.knowledgeGraph.edges.length} edges
+                <span className="text-xs font-mono tabular-nums text-slate-500 bidi-ltr">
+                  {data.knowledgeGraph.nodes.length}N · {data.knowledgeGraph.edges.length}E
                 </span>
               </div>
               <div className="mt-4">
                 <KnowledgeGraphView
                   graph={data.knowledgeGraph}
-                  onSelectEntityType={(t) => {
-                    if (t === 'Document') setTab('documents');
-                    if (t === 'Contract') setTab('contracts');
-                    if (t === 'Meeting') setTab('meetings');
-                    if (t === 'Action') setTab('actions');
-                    if (t === 'Risk') setTab('governance');
+                  onSelectEntityType={(et) => {
+                    if (et === 'Document') setTab('documents');
+                    if (et === 'Contract') setTab('contracts');
+                    if (et === 'Meeting') setTab('meetings');
+                    if (et === 'Action') setTab('actions');
+                    if (et === 'Risk') setTab('governance');
                   }}
                 />
               </div>
@@ -610,51 +657,71 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
 
             <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
               <h2 className="text-base font-semibold text-slate-900 pb-3 border-b border-slate-200">
-                Project Profile
+                {t('projectProfileTitle')}
               </h2>
               <dl className="space-y-3 text-sm">
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Classification</dt>
-                  <dd className="font-medium text-slate-900 text-right">
-                    {project.projectType === 'Internal' ? 'Internal (Type A)' : 'Outsourced (Type B)'}
+                  <dt className="text-slate-500">{t('classification')}</dt>
+                  <dd className="font-medium text-slate-900 text-end">
+                    {label('projectType', project.projectType)}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Sponsor</dt>
-                  <dd className="font-medium text-slate-900 text-right">
-                    {project.sponsor || 'Not assigned'}
+                  <dt className="text-slate-500">{t('colApprovalSource')}</dt>
+                  <dd className="font-medium text-end">
+                    <span className={statusTextTone(project.approvalStatus)}>
+                      {label('approval', project.approvalStatus || 'Approved')}
+                    </span>
+                    <span className="text-slate-400"> · </span>
+                    <span className="text-slate-700">
+                      {label('sourceChannel', project.sourceChannel || 'Web')}
+                    </span>
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Department</dt>
-                  <dd className="font-medium text-slate-900 text-right">{project.department}</dd>
+                  <dt className="text-slate-500">{t('sponsor')}</dt>
+                  <dd className="font-medium text-slate-900 text-end">
+                    {project.sponsor || t('notAssigned')}
+                  </dd>
                 </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-slate-500">{t('department')}</dt>
+                  <dd className="font-medium text-slate-900 text-end">{project.department}</dd>
+                </div>
+                {project.localFolderPath && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500">{t('localFolderMapped')}</dt>
+                    <dd className="font-mono text-xs text-slate-900 text-end bidi-ltr break-all">
+                      {project.localFolderPath}
+                    </dd>
+                  </div>
+                )}
                 {project.projectType === 'Internal' ? (
                   <>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-slate-500">Jira Projects</dt>
-                      <dd className="font-mono text-xs text-slate-900 text-right">
-                        {project.jiraKeys || 'None linked'}
+                      <dt className="text-slate-500">{t('jiraKeys')}</dt>
+                      <dd className="font-mono text-xs text-slate-900 text-end bidi-ltr">
+                        {project.jiraKeys || '—'}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-slate-500">Internal Budget</dt>
-                      <dd className="font-mono text-xs text-slate-900 text-right">
-                        {project.internalBudget || 'Not specified'}
+                      <dt className="text-slate-500">{t('internalBudget')}</dt>
+                      <dd className="font-mono text-xs text-slate-900 text-end">
+                        {project.internalBudget || '—'}
                       </dd>
                     </div>
                   </>
                 ) : (
                   <>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-slate-500">Contractor</dt>
-                      <dd className="font-medium text-slate-900 text-right">
-                        {project.contractorName || 'Unassigned'}
+                      <dt className="text-slate-500">{t('contractorName')}</dt>
+                      <dd className="font-medium text-slate-900 text-end">
+                        {project.contractorName || t('notAssigned')}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-3">
-                      <dt className="text-slate-500">Linked Contracts</dt>
-                      <dd className="font-mono text-xs text-slate-900 text-right tabular-nums">
+                      <dt className="text-slate-500">{t('linkedContracts')}</dt>
+                      <dd className="font-mono text-xs text-slate-900 text-end tabular-nums">
                         {data.contracts.length}
                       </dd>
                     </div>
@@ -665,13 +732,15 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               <div className="pt-4 border-t border-slate-200">
                 <div className="text-xs font-medium text-slate-700 mb-2 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-slate-500" />
-                  Authorized Members ({data.members.length})
+                  {t('authorizedMembers')} ({data.members.length})
                 </div>
                 <ul className="space-y-1.5 text-xs text-slate-600">
                   {data.members.map((m) => (
                     <li key={m.id} className="flex items-center justify-between gap-2">
-                      <span className="truncate">{m.memberEmail}</span>
-                      <span className="text-slate-400 shrink-0">{m.memberRole}</span>
+                      <span className="truncate bidi-ltr">{m.memberEmail}</span>
+                      <span className="text-slate-400 shrink-0">
+                        {label('role', m.memberRole)}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -688,30 +757,23 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             <div>
               <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-blue-700" />
-                Authorization-First Project Digital Brain
+                {t('copilotTitle')}
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Evaluates RBAC/ABAC policy before vector retrieval, grounds answers in permitted chunks, and revalidates every citation.
-              </p>
+              <p className="text-xs text-slate-500 mt-0.5">{t('copilotDesc')}</p>
             </div>
             <span className="text-xs font-mono tabular-nums text-slate-500">
-              {data.documents.length} permitted source document(s)
+              {data.documents.length} {t('permittedDocs')}
             </span>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {[
-              `What is the current status and top risks of ${project.name}?`,
-              'Which documents contradict one another?',
-              'Which actions are delayed or missing owners?',
-              'وضعیت قرارداد و مهم‌ترین ریسک‌های این پروژه چیست؟',
-            ].map((sample) => (
+            {samplePrompts.map((sample) => (
               <button
                 key={sample}
                 type="button"
                 disabled={asking}
                 onClick={(e) => handleAskCopilot(e, sample)}
-                className="px-3 py-1.5 text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors text-left"
+                className="px-3 py-1.5 text-xs text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors text-start"
               >
                 {sample}
               </button>
@@ -722,7 +784,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             <input
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask in English or Persian about schedule, risks, contradictions, contracts, or meetings..."
+              placeholder={t('askPlaceholder')}
               className="flex-1 rounded-md border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-700 focus:outline-none"
             />
             <button
@@ -731,42 +793,38 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md whitespace-nowrap shrink-0"
             >
               <Send className="w-4 h-4" />
-              {asking ? 'Analyzing...' : 'Query Brain'}
+              {asking ? t('analyzingBtn') : t('queryBrainBtn')}
             </button>
           </form>
 
           {chatHistory.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500 border-t border-slate-200">
-              Submit a question above to run Authorization-First semantic retrieval across this project&apos;s permitted knowledge base.
+              {t('copilotEmpty')}
             </div>
           ) : (
             <div className="divide-y divide-slate-200 border-t border-slate-200">
               {chatHistory.map((turn, idx) => (
                 <div key={`${turn.response.traceId}-${idx}`} className="py-5 space-y-4">
                   <div className="text-sm font-semibold text-slate-900">{turn.question}</div>
-
                   <div className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
                     {turn.response.answer}
                   </div>
-
                   <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 font-mono">
                     <span className={statusTextTone(turn.response.answerStatus)}>
-                      {turn.response.answerStatus}
+                      {label('status', turn.response.answerStatus)}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">
-                      {turn.response.citations.length} verified citation(s)
-                    </span>
+                    <span className="tabular-nums">{turn.response.citations.length}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">
-                      As of {new Date(turn.response.asOf).toLocaleString()}
+                    <span className="tabular-nums bidi-ltr">
+                      {new Date(turn.response.asOf).toLocaleString()}
                     </span>
                   </div>
 
                   {turn.response.citations.length > 0 && (
                     <div className="space-y-2 pt-2">
                       <div className="text-xs font-medium text-slate-700">
-                        Verified Source Citations
+                        {t('verifiedCitations')}
                       </div>
                       <div className="divide-y divide-slate-200 border border-slate-200 rounded-md">
                         {turn.response.citations.map((cit) => (
@@ -775,9 +833,9 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                               <span className="font-medium text-slate-900">
                                 {cit.documentTitle}
                               </span>
-                              <span className="font-mono tabular-nums text-slate-500">
-                                Doc #{cit.documentId} v{cit.versionId} · Scope: {cit.accessScope} ·
-                                Relevance {(cit.similarityScore * 100).toFixed(1)}%
+                              <span className="font-mono tabular-nums text-slate-500 bidi-ltr">
+                                Doc #{cit.documentId} v{cit.versionId} · {cit.accessScope} ·{' '}
+                                {(cit.similarityScore * 100).toFixed(1)}%
                               </span>
                             </div>
                             <p className="text-xs text-slate-600 leading-relaxed">{cit.excerpt}</p>
@@ -802,27 +860,30 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
           >
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2 pb-3 border-b border-slate-200">
               <FileText className="w-4 h-4 text-slate-500" />
-              Ingest &amp; Index Document
+              {t('ingestDocTitle')}
             </h2>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Title</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {t('docTitleLabel')}
+              </label>
               <input
                 required
                 value={docTitle}
                 onChange={(e) => setDocTitle(e.target.value)}
-                placeholder="Vendor Architecture Addendum"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Format</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {t('docFormatLabel')}
+                </label>
                 <select
                   value={docType}
                   onChange={(e) => setDocType(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-blue-700 focus:outline-none"
                 >
-                  <option value="PDF">PDF</option>
+                  <option value="PDF">PDF (Hybrid OCR)</option>
                   <option value="Word">Word</option>
                   <option value="Excel">Excel</option>
                   <option value="PowerPoint">PowerPoint</option>
@@ -832,39 +893,46 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Access Scope</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {t('accessScope')}
+                </label>
                 <select
                   value={docScope}
                   onChange={(e) => setDocScope(e.target.value as AccessScope)}
                   className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-sm focus:border-blue-700 focus:outline-none"
                 >
-                  <option value="Personal">Personal</option>
-                  <option value="Project">Project</option>
-                  <option value="Department">Department</option>
-                  <option value="Organization">Organization</option>
-                  <option value="System">System</option>
+                  {(['Personal', 'Project', 'Department', 'Organization', 'System'] as const).map(
+                    (sc) => (
+                      <option key={sc} value={sc}>
+                        {label('scope', sc)}
+                      </option>
+                    )
+                  )}
                 </select>
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Source File Name</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {t('docFileNameLabel')}
+              </label>
               <input
+                dir="ltr"
                 value={docFileName}
                 onChange={(e) => setDocFileName(e.target.value)}
-                placeholder="addendum-v2.pdf"
+                placeholder="letter-1405-09.pdf"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Extracted Document Content
+                {t('docContentLabel')}
               </label>
               <textarea
                 required
                 rows={5}
                 value={docContent}
                 onChange={(e) => setDocContent(e.target.value)}
-                placeholder="Paste contract clause, email body, or technical specification. Python computes SHA-256 deduplication and semantic chunks before embedding."
+                placeholder={t('docContentPlaceholder')}
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
@@ -873,23 +941,19 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               disabled={ingestingDoc}
               className="w-full py-2 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md"
             >
-              {ingestingDoc ? 'Hashing & Indexing...' : 'Ingest & Embed Document'}
+              {ingestingDoc ? t('ingestingBtn') : t('ingestBtn')}
             </button>
           </form>
 
           <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-slate-900">
-                Authorized Project Documents
+                {t('authorizedDocsTitle')}
               </h2>
-              <span className="text-xs text-slate-500">
-                SHA-256 deduplicated · Scope filtered
-              </span>
+              <span className="text-xs text-slate-500">{t('authorizedDocsMeta')}</span>
             </div>
             {data.documents.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
-                No documents visible under your current access role. Ingest a document on the left to index it.
-              </div>
+              <div className="p-10 text-center text-sm text-slate-500">{t('noDocsYet')}</div>
             ) : (
               <div className="divide-y divide-slate-200">
                 {data.documents.map((doc) => (
@@ -897,7 +961,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                     <div className="flex items-start justify-between gap-4">
                       <div className="font-medium text-sm text-slate-900">{doc.title}</div>
                       <span className="text-xs font-mono text-slate-600 shrink-0">
-                        Scope: {doc.accessScope}
+                        {label('scope', doc.accessScope)}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
@@ -907,7 +971,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                       <span aria-hidden="true">·</span>
                       <span>{doc.chunkCount} chunks</span>
                       <span aria-hidden="true">·</span>
-                      <span>
+                      <span className="bidi-ltr">
                         SHA-256:{' '}
                         {doc.latestVersion ? doc.latestVersion.sha256Hash.slice(0, 12) : 'n/a'}
                       </span>
@@ -933,41 +997,45 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             className="bg-white border border-slate-200 rounded-lg p-5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
           >
             <div className="md:col-span-4">
-              <label className="block text-xs font-medium text-slate-700 mb-1">Action Title</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {t('actionTitleLabel')}
+              </label>
               <input
                 required
                 value={actionTitle}
                 onChange={(e) => setActionTitle(e.target.value)}
-                placeholder="Complete penetration test sign-off"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div className="md:col-span-3">
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Owner (leave blank to trigger Worklist)
+                {t('actionOwnerLabel')}
               </label>
               <input
                 value={actionOwner}
                 onChange={(e) => setActionOwner(e.target.value)}
-                placeholder="Lead Architect"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-700 mb-1">Due Date</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {t('actionDueLabel')}
+              </label>
               <input
                 type="date"
+                dir="ltr"
                 value={actionDue}
                 onChange={(e) => setActionDue(e.target.value)}
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-700 mb-1">Source</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {t('actionSourceLabel')}
+              </label>
               <input
                 value={actionSource}
                 onChange={(e) => setActionSource(e.target.value)}
-                placeholder="Steering #12"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
@@ -978,28 +1046,28 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                 className="w-full inline-flex items-center justify-center gap-1 py-2 px-3 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                Add
+                {t('addBtn')}
               </button>
             </div>
           </form>
 
           <div className="bg-white border border-slate-200 rounded-lg overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-start border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50/70">
-                  <th className="py-3 px-4">Action</th>
-                  <th className="py-3 px-4">Owner</th>
-                  <th className="py-3 px-4">Due Date</th>
-                  <th className="py-3 px-4">Provenance</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Governance</th>
+                  <th className="py-3 px-4 text-start">{t('colAction')}</th>
+                  <th className="py-3 px-4 text-start">{t('colOwner')}</th>
+                  <th className="py-3 px-4 text-start">{t('colDue')}</th>
+                  <th className="py-3 px-4 text-start">{t('colProvenance')}</th>
+                  <th className="py-3 px-4 text-start">{t('colStatus')}</th>
+                  <th className="py-3 px-4 text-end">{t('colGovernance')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
                 {data.actions.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-10 text-center text-slate-500">
-                      No actions tracked yet. Add one above or extract candidate actions from a meeting.
+                      {t('noActionsYet')}
                     </td>
                   </tr>
                 ) : (
@@ -1013,10 +1081,10 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                       </td>
                       <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
                         {act.ownerName || (
-                          <span className="text-amber-700 font-medium">Unassigned</span>
+                          <span className="text-amber-700 font-medium">{t('unassigned')}</span>
                         )}
                       </td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                      <td className="py-3 px-4 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap bidi-ltr">
                         {act.dueDate || '—'}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-500">
@@ -1025,7 +1093,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                       </td>
                       <td className="py-3 px-4">
                         <select
-                          aria-label={`Status for ${act.title}`}
+                          aria-label={act.title}
                           value={act.status}
                           onChange={(e) =>
                             handleStatusChange(act.id, e.target.value as ActionStatus)
@@ -1034,12 +1102,12 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                         >
                           {ACTION_STATUSES.map((st) => (
                             <option key={st} value={st} className="text-slate-900">
-                              {st}
+                              {label('status', st)}
                             </option>
                           ))}
                         </select>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td className="py-3 px-4 text-end whitespace-nowrap">
                         {act.isAiCandidate ? (
                           <button
                             type="button"
@@ -1047,10 +1115,12 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            Approve AI Candidate
+                            {t('approveCandidateBtn')}
                           </button>
                         ) : (
-                          <span className="text-xs text-emerald-700 font-medium">Approved</span>
+                          <span className="text-xs text-emerald-700 font-medium">
+                            {t('approvedLabel')}
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -1070,25 +1140,27 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             className="bg-white border border-slate-200 rounded-lg p-6 space-y-4 h-fit"
           >
             <h2 className="text-base font-semibold text-slate-900 pb-3 border-b border-slate-200">
-              Analyze Meeting / Speech Transcript
+              {t('analyzeMeetingTitle')}
             </h2>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Meeting Title</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                {t('meetingTitleLabel')}
+              </label>
               <input
                 required
                 value={meetingTitle}
                 onChange={(e) => setMeetingTitle(e.target.value)}
-                placeholder="Weekly Architecture Sync"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Date (blank → Worklist)
+                  {t('meetingDateLabel')}
                 </label>
                 <input
                   type="date"
+                  dir="ltr"
                   value={meetingDate}
                   onChange={(e) => setMeetingDate(e.target.value)}
                   className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -1096,9 +1168,10 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Audio Ref (wav/mp3/m4a)
+                  {t('meetingAudioLabel')}
                 </label>
                 <input
+                  dir="ltr"
                   value={meetingAudio}
                   onChange={(e) => setMeetingAudio(e.target.value)}
                   placeholder="sync-12.m4a"
@@ -1108,26 +1181,24 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Attendees (blank → Unknown Attendees Worklist)
+                {t('meetingAttendeesLabel')}
               </label>
               <input
                 value={meetingAttendees}
                 onChange={(e) => setMeetingAttendees(e.target.value)}
-                placeholder="PM, Lead Engineer, Security"
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Transcript / Notes (prefix lines with Decision:, Action:, Risk:)
+                {t('meetingTranscriptLabel')}
               </label>
               <textarea
                 required
                 rows={5}
                 value={meetingTranscript}
                 onChange={(e) => setMeetingTranscript(e.target.value)}
-                placeholder={`Decision: Freeze API schema v2 until UAT sign-off.\nAction: Verify failover cluster (owner: SRE Lead, due: 2026-12-05)\nAction: Update vendor acceptance checklist\nRisk: Delay in staging firewall approval.`}
-                className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-mono focus:border-blue-700 focus:outline-none"
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs focus:border-blue-700 focus:outline-none"
               />
             </div>
             <button
@@ -1135,38 +1206,38 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               disabled={creatingMeeting}
               className="w-full py-2 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md"
             >
-              {creatingMeeting ? 'Extracting Intelligence...' : 'Analyze & Record Meeting'}
+              {creatingMeeting ? t('analyzingMeetingBtn') : t('analyzeMeetingBtn')}
             </button>
           </form>
 
           <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
             <div className="px-6 py-4">
-              <h2 className="text-base font-semibold text-slate-900">Recorded Meetings</h2>
+              <h2 className="text-base font-semibold text-slate-900">
+                {t('recordedMeetingsTitle')}
+              </h2>
             </div>
             {data.meetings.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
-                No meetings recorded yet. Submit a transcript on the left to extract decisions, candidate actions, and missing-data worklist flags.
-              </div>
+              <div className="p-10 text-center text-sm text-slate-500">{t('noMeetingsYet')}</div>
             ) : (
               data.meetings.map((m) => (
                 <div key={m.id} className="p-6 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-semibold text-sm text-slate-900">{m.title}</h3>
-                    <span className="text-xs font-mono text-slate-500">
-                      {m.meetingDate || 'Date Unknown'}
+                    <span className="text-xs font-mono text-slate-500 bidi-ltr">
+                      {m.meetingDate || '—'}
                       {m.audioFileName ? ` · ${m.audioFileName}` : ''}
                     </span>
                   </div>
                   <div className="text-xs text-slate-500">
-                    Attendees: {m.attendees || 'Unresolved (flagged in Smart Worklist)'}
+                    {m.attendees || t('notAssigned')}
                   </div>
                   <p className="text-sm text-slate-700 leading-relaxed">{m.summary}</p>
                   {m.decisions.length > 0 && (
                     <div className="pt-2">
                       <div className="text-xs font-medium text-slate-700 mb-1">
-                        Extracted Decisions
+                        {t('decisionsLabel')}
                       </div>
-                      <ul className="list-disc pl-5 space-y-1 text-xs text-slate-600">
+                      <ul className="list-disc ps-5 space-y-1 text-xs text-slate-600">
                         {m.decisions.map((d, i) => (
                           <li key={i}>{d}</li>
                         ))}
@@ -1185,9 +1256,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
         <div className="space-y-6">
           {project.projectType === 'Internal' && (
             <div className="bg-white border border-slate-200 rounded-lg p-5 text-sm text-slate-600">
-              <strong className="text-slate-900">Type A — Internal Project:</strong> Internal
-              projects track Jira keys ({project.jiraKeys || 'none linked'}) and internal budgets (
-              {project.internalBudget || 'not specified'}) and do not require external contracts.
+              {t('noContractsInternal')}
             </div>
           )}
 
@@ -1197,61 +1266,65 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               className="bg-white border border-slate-200 rounded-lg p-6 space-y-4 h-fit"
             >
               <h2 className="text-base font-semibold text-slate-900 pb-3 border-b border-slate-200">
-                Register Contract
+                {t('registerContractTitle')}
               </h2>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Contract Number
+                    {t('contractNoLabel')}
                   </label>
                   <input
                     required
+                    dir="ltr"
                     value={contractNumber}
                     onChange={(e) => setContractNumber(e.target.value)}
-                    placeholder="CNT-2026-022"
+                    placeholder="CNT-1405-01"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Value (USD)
+                    {t('contractValueLabel')}
                   </label>
                   <input
                     type="number"
+                    dir="ltr"
                     value={contractValue}
                     onChange={(e) => setContractValue(e.target.value)}
-                    placeholder="250000"
                     className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums focus:border-blue-700 focus:outline-none"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Contractor</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {t('contractorName')}
+                </label>
                 <input
                   required
                   value={contractorName}
                   onChange={(e) => setContractorName(e.target.value)}
-                  placeholder="Vendor Co."
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Title</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {t('contractTitleLabel')}
+                </label>
                 <input
                   required
                   value={contractTitle}
                   onChange={(e) => setContractTitle(e.target.value)}
-                  placeholder="Platform Delivery & Support SLA"
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Expiry Date
+                    {t('contractExpiryLabel')}
                   </label>
                   <input
                     type="date"
+                    dir="ltr"
                     value={contractExpiry}
                     onChange={(e) => setContractExpiry(e.target.value)}
                     className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -1259,10 +1332,11 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Guarantee Expiry
+                    {t('guaranteeExpiryLabel')}
                   </label>
                   <input
                     type="date"
+                    dir="ltr"
                     value={guaranteeExpiry}
                     onChange={(e) => setGuaranteeExpiry(e.target.value)}
                     className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-mono focus:border-blue-700 focus:outline-none"
@@ -1274,17 +1348,19 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                 disabled={creatingContract}
                 className="w-full py-2 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md"
               >
-                {creatingContract ? 'Saving...' : 'Save Contract'}
+                {creatingContract ? t('submitting') : t('registerContractBtn')}
               </button>
             </form>
 
             <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
               <div className="px-6 py-4">
-                <h2 className="text-base font-semibold text-slate-900">Contract Register</h2>
+                <h2 className="text-base font-semibold text-slate-900">
+                  {t('contractsListTitle')}
+                </h2>
               </div>
               {data.contracts.length === 0 ? (
                 <div className="p-10 text-center text-sm text-slate-500">
-                  No contracts registered for this project.
+                  {t('noContractsOutsourced')}
                 </div>
               ) : (
                 data.contracts.map((c) => (
@@ -1292,37 +1368,41 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <div className="text-xs font-mono text-slate-500">
-                          {c.contractNumber} · {c.contractorName}
+                          <span className="bidi-ltr">{c.contractNumber}</span> · {c.contractorName}
                         </div>
                         <h3 className="text-base font-semibold text-slate-900 mt-0.5">{c.title}</h3>
                       </div>
                       <span className={`text-xs font-semibold ${statusTextTone(c.status)}`}>
-                        {c.status}
+                        {label('status', c.status)}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2 border-t border-slate-100 text-xs">
                       <div>
-                        <div className="text-slate-500">Contract Value</div>
-                        <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                        <div className="text-slate-500">{t('contractValueLabel')}</div>
+                        <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5 bidi-ltr">
                           {c.currency} {c.valueAmount.toLocaleString()}
                         </div>
                       </div>
                       <div>
-                        <div className="text-slate-500">Paid to Date</div>
-                        <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                        <div className="text-slate-500">
+                          {locale === 'fa' ? 'پرداخت‌شده' : 'Paid to Date'}
+                        </div>
+                        <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5 bidi-ltr">
                           {c.currency} {c.paidAmount.toLocaleString()}
                         </div>
                       </div>
                       <div>
-                        <div className="text-slate-500">Contract / Guarantee Expiry</div>
-                        <div className="font-mono tabular-nums text-slate-900 mt-0.5">
-                          {c.expiryDate || 'TBD'} / {c.guaranteeExpiry || 'Missing'}
+                        <div className="text-slate-500">{t('contractExpiryLabel')}</div>
+                        <div className="font-mono tabular-nums text-slate-900 mt-0.5 bidi-ltr">
+                          {c.expiryDate || '—'} / {c.guaranteeExpiry || '—'}
                         </div>
                       </div>
                       <div>
-                        <div className="text-slate-500">Deliverables · Amendments</div>
-                        <div className="font-mono tabular-nums text-slate-900 mt-0.5">
-                          {c.deliverablesCompleted}/{c.deliverablesTotal} · {c.amendmentsCount} amend.
+                        <div className="text-slate-500">
+                          {locale === 'fa' ? 'تحویل‌دادنی / الحاقیه' : 'Deliverables / Amend.'}
+                        </div>
+                        <div className="font-mono tabular-nums text-slate-900 mt-0.5 bidi-ltr">
+                          {c.deliverablesCompleted}/{c.deliverablesTotal} · {c.amendmentsCount}
                         </div>
                       </div>
                     </div>
@@ -1341,16 +1421,14 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             <div className="px-6 py-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600" />
-                Detected &amp; Confirmed Risks
+                {t('risksTitle')}
               </h2>
               <span className="text-xs font-mono tabular-nums text-slate-500">
-                {data.risks.length} total
+                {data.risks.length}
               </span>
             </div>
             {data.risks.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                No risks logged. Click &ldquo;Run Risk &amp; Conflict Scan&rdquo; in the header to scan project evidence.
-              </div>
+              <div className="p-8 text-center text-sm text-slate-500">{t('noRisksYet')}</div>
             ) : (
               data.risks.map((r) => (
                 <div key={r.id} className="p-5 space-y-2">
@@ -1361,9 +1439,9 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                     </span>
                   </div>
                   <div className="text-xs text-slate-500">
-                    Category: {r.category} · Source: {r.sourceReference || 'System'} · Review:{' '}
+                    {r.category} · {r.sourceReference || 'System'} ·{' '}
                     <span className={`font-medium ${statusTextTone(r.reviewStatus)}`}>
-                      {r.reviewStatus}
+                      {label('status', r.reviewStatus)}
                     </span>
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">{r.description}</p>
@@ -1374,14 +1452,14 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                         onClick={() => handleReviewRisk(r.id, 'Confirmed')}
                         className="px-3 py-1 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded"
                       >
-                        Confirm Risk
+                        {t('confirmRiskBtn')}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleReviewRisk(r.id, 'Dismissed')}
                         className="px-3 py-1 text-xs font-medium text-slate-600 border border-slate-300 hover:bg-slate-50 rounded"
                       >
-                        Dismiss
+                        {t('dismissRiskBtn')}
                       </button>
                     </div>
                   )}
@@ -1394,23 +1472,21 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             <div className="px-6 py-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                 <ClipboardCheck className="w-4 h-4 text-blue-700" />
-                Smart Worklist (Human Review Queue)
+                {t('worklistTitle')}
               </h2>
               <span className="text-xs font-mono tabular-nums text-slate-500">
-                {openWorklistCount} open
+                {openWorklistCount}
               </span>
             </div>
             {data.worklist.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                Smart Worklist is clear. Missing owners, unknown attendees, missing contract data, and document conflicts appear here automatically.
-              </div>
+              <div className="p-8 text-center text-sm text-slate-500">{t('noWorklistYet')}</div>
             ) : (
               data.worklist.map((item) => (
                 <div key={item.id} className="p-5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-slate-900">{item.reason}</span>
                     <span className={`font-medium ${statusTextTone(item.status)}`}>
-                      {item.status}
+                      {label('status', item.status)}
                     </span>
                   </div>
                   <p className="text-sm text-slate-700">{item.summary}</p>
@@ -1421,7 +1497,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                         onChange={(e) =>
                           setResolutionNotes((prev) => ({ ...prev, [item.id]: e.target.value }))
                         }
-                        placeholder="Record authoritative correction or decision..."
+                        placeholder={t('resolveNotePlaceholder')}
                         className="flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-700 focus:outline-none"
                       />
                       <button
@@ -1429,13 +1505,11 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                         onClick={() => handleResolveWorklist(item.id)}
                         className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap"
                       >
-                        Resolve
+                        {t('resolveBtn')}
                       </button>
                     </div>
                   ) : (
-                    <div className="text-xs text-slate-500">
-                      Resolution: {item.resolutionNote}
-                    </div>
+                    <div className="text-xs text-slate-500">{item.resolutionNote}</div>
                   )}
                 </div>
               ))
@@ -1454,38 +1528,40 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             >
               <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2 pb-3 border-b border-slate-200">
                 <FileSpreadsheet className="w-4 h-4 text-slate-500" />
-                Generate Report / Output
+                {t('generateReportTitle')}
               </h2>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Report Type</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {t('reportTypeLabel')}
+                </label>
                 <select
                   value={reportType}
                   onChange={(e) => setReportType(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                 >
-                  <option value="Executive">Executive Management Report</option>
-                  <option value="ProjectHealth">Project Health Analysis</option>
-                  <option value="Contract">Contract &amp; Vendor Report</option>
-                  <option value="Risk">Risk Register Report</option>
-                  <option value="Delay">Delay &amp; Bottleneck Report</option>
-                  <option value="Meeting">Meeting Decisions Digest</option>
-                  <option value="Comparative">Comparative Analysis</option>
+                  <option value="Executive">Executive</option>
+                  <option value="ProjectHealth">ProjectHealth</option>
+                  <option value="Contract">Contract</option>
+                  <option value="Risk">Risk</option>
+                  <option value="Delay">Delay</option>
+                  <option value="Meeting">Meeting</option>
+                  <option value="Comparative">Comparative</option>
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Output Format (SUB-12)
+                  {t('outputFormatLabel')}
                 </label>
                 <select
                   value={outputFormat}
                   onChange={(e) => setOutputFormat(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
                 >
-                  <option value="ExecutiveSummary">Executive Summary</option>
-                  <option value="PowerPointOutline">PowerPoint Deck Outline (7 Slides)</option>
-                  <option value="Blueprint">Architecture &amp; Delivery Blueprint</option>
-                  <option value="WordOutline">Formal Word Document Draft</option>
-                  <option value="Diagram">Architecture / Flow Diagram</option>
+                  <option value="ExecutiveSummary">ExecutiveSummary</option>
+                  <option value="PowerPointOutline">PowerPointOutline (7 Slides)</option>
+                  <option value="Blueprint">Blueprint</option>
+                  <option value="WordOutline">WordOutline</option>
+                  <option value="Diagram">Diagram</option>
                 </select>
               </div>
               <button
@@ -1493,28 +1569,28 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                 disabled={generatingReport}
                 className="w-full py-2 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md"
               >
-                {generatingReport ? 'Generating Artifact...' : 'Generate Grounded Output'}
+                {generatingReport ? t('generatingReportBtn') : t('generateReportBtn')}
               </button>
             </form>
 
             <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
               <div className="px-5 py-3 text-xs font-semibold text-slate-700">
-                Generated Artifacts ({data.reports.length})
+                {t('savedReportsTitle')} ({data.reports.length})
               </div>
               {data.reports.length === 0 ? (
-                <div className="p-5 text-xs text-slate-500">No reports generated yet.</div>
+                <div className="p-5 text-xs text-slate-500">{t('noReportsYet')}</div>
               ) : (
                 data.reports.map((rep) => (
                   <button
                     key={rep.id}
                     type="button"
                     onClick={() => setSelectedReport(rep)}
-                    className={`w-full text-left px-5 py-3 hover:bg-slate-50 transition-colors ${
+                    className={`w-full text-start px-5 py-3 hover:bg-slate-50 transition-colors ${
                       selectedReport?.id === rep.id ? 'bg-blue-50/60' : ''
                     }`}
                   >
                     <div className="text-xs font-medium text-slate-900 truncate">{rep.title}</div>
-                    <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                    <div className="text-[11px] font-mono text-slate-500 mt-0.5 bidi-ltr">
                       {rep.reportType} · {rep.outputFormat}
                     </div>
                   </button>
@@ -1528,7 +1604,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
               <div className="space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200">
                   <div>
-                    <div className="text-xs font-mono text-slate-500">
+                    <div className="text-xs font-mono text-slate-500 bidi-ltr">
                       {selectedReport.reportType} · {selectedReport.outputFormat} ·{' '}
                       {new Date(selectedReport.createdAt).toLocaleString()}
                     </div>
@@ -1542,7 +1618,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    Export Markdown
+                    {t('downloadMdBtn')}
                   </button>
                 </div>
                 <pre className="whitespace-pre-wrap font-sans text-sm text-slate-800 leading-relaxed">
@@ -1550,9 +1626,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
                 </pre>
               </div>
             ) : (
-              <div className="py-16 text-center text-sm text-slate-500">
-                Select an existing report or generate a new executive summary, presentation outline, or architecture blueprint.
-              </div>
+              <div className="py-16 text-center text-sm text-slate-500">{t('noReportsYet')}</div>
             )}
           </div>
         </div>

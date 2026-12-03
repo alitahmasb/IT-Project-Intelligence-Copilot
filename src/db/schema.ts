@@ -8,25 +8,31 @@ import {
   vector,
 } from 'drizzle-orm/pg-core';
 
-// Users & RBAC/ABAC Context (ADR-009)
+// Users & RBAC/ABAC Context (ADR-009, SEC-001 least-privilege default: ProjectMember)
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),
   email: text('email').notNull(),
   displayName: text('display_name').notNull().default(''),
-  role: text('role').notNull().default('ProjectManager'), // ProjectMember | ProjectManager | DepartmentManager | Executive | SystemAdmin
+  role: text('role').notNull().default('ProjectMember'), // ProjectMember | ProjectManager | DepartmentManager | Executive | SystemAdmin
   department: text('department').notNull().default('Enterprise IT'),
   organization: text('organization').notNull().default('Headquarters'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-// Projects (SUB-01: Type A Internal vs Type B Outsourced)
+// Projects (SUB-01: Type A Internal vs Type B Outsourced + Dual Web/LocalFolder Creation with Expert Approval)
 export const projects = pgTable('projects', {
   id: serial('id').primaryKey(),
   code: text('code').notNull(),
   name: text('name').notNull(),
   projectType: text('project_type').notNull(), // Internal | Outsourced
   status: text('status').notNull().default('Active'), // Active | AtRisk | OnHold | Completed
+  approvalStatus: text('approval_status').notNull().default('Approved'), // PendingApproval | Approved | Rejected
+  sourceChannel: text('source_channel').notNull().default('Web'), // Web | LocalFolder
+  localFolderPath: text('local_folder_path').notNull().default(''),
+  approvedByUid: text('approved_by_uid'),
+  approvedAt: timestamp('approved_at'),
+  reviewNote: text('review_note').notNull().default(''),
   accessScope: text('access_scope').notNull().default('Project'), // Personal | Project | Department | Organization | System
   department: text('department').notNull().default('Enterprise IT'),
   sponsor: text('sponsor').notNull().default(''),
@@ -42,6 +48,42 @@ export const projects = pgTable('projects', {
     .references(() => users.uid),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// User Admin Local Folder Roots (Folder Intelligence — SUB-02 / Admin Console)
+export const userFolderRoots = pgTable('user_folder_roots', {
+  id: serial('id').primaryKey(),
+  userUid: text('user_uid')
+    .notNull()
+    .references(() => users.uid, { onDelete: 'cascade' }),
+  label: text('label').notNull(),
+  rootPath: text('root_path').notNull(),
+  osPlatform: text('os_platform').notNull().default('Windows'), // Windows | Linux | MacOS
+  ocrMode: text('ocr_mode').notNull().default('auto'), // auto | full | off
+  ocrProfile: text('ocr_profile').notNull().default('pdf_ocr_hybrid_v5.4.0'),
+  isActive: boolean('is_active').notNull().default(true),
+  lastScannedAt: timestamp('last_scanned_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// Mapping between User Local Subfolders and System Projects
+export const projectFolderMappings = pgTable('project_folder_mappings', {
+  id: serial('id').primaryKey(),
+  userUid: text('user_uid')
+    .notNull()
+    .references(() => users.uid, { onDelete: 'cascade' }),
+  folderRootId: integer('folder_root_id')
+    .notNull()
+    .references(() => userFolderRoots.id, { onDelete: 'cascade' }),
+  projectId: integer('project_id').references(() => projects.id, { onDelete: 'set null' }),
+  folderName: text('folder_name').notNull(),
+  relativePath: text('relative_path').notNull(),
+  fullPath: text('full_path').notNull(),
+  mappingStatus: text('mapping_status').notNull().default('Unmapped'), // Unmapped | Mapped | PendingProjectApproval
+  discoveredFileCount: integer('discovered_file_count').notNull().default(0),
+  discoveredPdfCount: integer('discovered_pdf_count').notNull().default(0),
+  lastScannedAt: timestamp('last_scanned_at').defaultNow().notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 // Project Memberships (RBAC/ABAC)
@@ -113,7 +155,7 @@ export const documentVersions = pgTable('document_versions', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-// RAG Chunks + pgvector Embeddings (SUB-09 + ADR-005: gemini-embedding-2, 768 dims)
+// RAG Chunks + preview vector column (Target ADR-011 uses physically separate SQLite + sqlite-vec)
 export const documentChunks = pgTable('document_chunks', {
   id: serial('id').primaryKey(),
   projectId: integer('project_id')

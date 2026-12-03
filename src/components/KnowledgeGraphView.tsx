@@ -1,3 +1,4 @@
+import { useLocale } from '../i18n/LocaleContext.tsx';
 import type { KnowledgeGraphData } from '../types/api.ts';
 
 interface Props {
@@ -14,7 +15,17 @@ const NODE_COLORS: Record<string, { fill: string; stroke: string; text: string }
   Risk: { fill: '#fef2f2', stroke: '#dc2626', text: '#991b1b' },
 };
 
+const NODE_TYPE_FA: Record<string, string> = {
+  Project: 'پروژه',
+  Contract: 'قرارداد',
+  Document: 'سند',
+  Meeting: 'جلسه',
+  Action: 'اقدام',
+  Risk: 'ریسک',
+};
+
 export function KnowledgeGraphView({ graph, onSelectEntityType }: Props) {
+  const { locale } = useLocale();
   const center = graph.nodes.find((n) => n.type === 'Project');
   const satellites = graph.nodes.filter((n) => n.type !== 'Project').slice(0, 14);
 
@@ -41,7 +52,9 @@ export function KnowledgeGraphView({ graph, onSelectEntityType }: Props) {
   if (!center) {
     return (
       <div className="py-10 text-center text-sm text-slate-500">
-        No linked project entities available yet.
+        {locale === 'fa'
+          ? 'هنوز موجودیت مرتبطی در گراف دانش پروژه ثبت نشده است.'
+          : 'No linked project entities available yet.'}
       </div>
     );
   }
@@ -52,9 +65,8 @@ export function KnowledgeGraphView({ graph, onSelectEntityType }: Props) {
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-[320px] select-none"
         role="img"
-        aria-label="Authorized Project Knowledge Graph"
+        aria-label={locale === 'fa' ? 'گراف دانش پروژه' : 'Authorized Project Knowledge Graph'}
       >
-        {/* Edges */}
         {graph.edges.map((edge, i) => {
           const from = positions.get(edge.from);
           const to = positions.get(edge.to);
@@ -72,13 +84,13 @@ export function KnowledgeGraphView({ graph, onSelectEntityType }: Props) {
           );
         })}
 
-        {/* Satellite nodes */}
         {satellites.map((node) => {
           const pos = positions.get(node.id);
           if (!pos) return null;
           const style = NODE_COLORS[node.type] || NODE_COLORS.Document;
           const shortLabel =
             node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
+          const typeLabel = locale === 'fa' ? NODE_TYPE_FA[node.type] || node.type : node.type;
 
           return (
             <g
@@ -105,7 +117,7 @@ export function KnowledgeGraphView({ graph, onSelectEntityType }: Props) {
                 fontWeight="600"
                 fill="#64748b"
               >
-                {node.type}
+                {typeLabel}
               </text>
               <text
                 x={0}
@@ -121,7 +133,6 @@ export function KnowledgeGraphView({ graph, onSelectEntityType }: Props) {
           );
         })}
 
-        {/* Central Project Node */}
         <g transform={`translate(${cx}, ${cy})`}>
           <rect
             x={-104}
@@ -141,7 +152,7 @@ export function KnowledgeGraphView({ graph, onSelectEntityType }: Props) {
             fontWeight="600"
             fill="#bfdbfe"
           >
-            {center.meta || 'Project'}
+            {center.meta || (locale === 'fa' ? 'پروژه' : 'Project')}
           </text>
           <text
             x={0}
