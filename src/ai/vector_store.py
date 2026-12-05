@@ -20,6 +20,7 @@ import struct
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from providers import DEFAULT_CHUNKING_PROFILE, DEFAULT_EMBEDDING_DIMENSIONS, DEFAULT_EMBEDDING_MODEL, EmbeddingDimensionError
@@ -104,11 +105,13 @@ class SqliteVecVectorStore(VectorStore):
         self._model_name = model_name
         self._require_sqlite_vec = require_sqlite_vec
         self._sqlite_vec_loaded = False
+        self._connection_lock = Lock()
         self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         try:
-            self._try_load_sqlite_vec(require_sqlite_vec)
-            self._init_schema()
+            with self._connection_lock:
+                self._try_load_sqlite_vec(require_sqlite_vec)
+                self._init_schema()
         except Exception:
             self._conn.close()
             raise
@@ -228,6 +231,18 @@ class SqliteVecVectorStore(VectorStore):
     def _partition_key(project_id: int, document_id: int) -> str:
         return f"{project_id}:{document_id}"
 
+    def _index_matches_record(
+        self,
+        row: sqlite3.Row,
+        partition_key: str,
+    ) -> bool:
+        return (
+            row["source_chunk_id"] is not None
+            and row["index_chunk_id"] == row["source_chunk_id"]
+            and row["acl_partition"] == partition_key
+            and row["index_embedding"] == row["embedding_blob"]
+        )
+
     def _upsert_vector_index_record(self, rec: VectorChunkRecord, embedding: bytes) -> None:
         self._conn.execute(
             "DELETE FROM vec_chunks_index WHERE chunk_id = ?",
@@ -246,37 +261,38 @@ class SqliteVecVectorStore(VectorStore):
         )
 
     def upsert_chunks(self, records: list[VectorChunkRecord]) -> int:
-        for rec in records:
-            self._validate_dimensions(rec.embedding)
-        with self._conn:
+        with self._connection_lock:
             for rec in records:
-                blob = _pack_f32(rec.embedding)
-                self._conn.execute(
-                    """
-                    INSERT OR REPLACE INTO vector_chunks (
-                        chunk_id, project_id, document_id, version_id, chunk_index,
-                        access_scope, source_sha256, model_name, model_version,
-                        dimensions, chunking_profile, content, embedding_blob
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        rec.chunk_id,
-                        rec.project_id,
-                        rec.document_id,
-                        rec.version_id,
-                        rec.chunk_index,
-                        rec.access_scope,
-                        rec.source_sha256,
-                        rec.model_name,
-                        rec.model_version,
-                        self._dimensions,
-                        rec.chunking_profile,
-                        rec.content,
-                        blob,
-                    ),
-                )
-                if self._sqlite_vec_loaded:
-                    self._upsert_vector_index_record(rec, blob)
+                self._validate_dimensions(rec.embedding)
+            with self._conn:
+                for rec in records:
+                    blob = _pack_f32(rec.embedding)
+                    self._conn.execute(
+                        """
+                        INSERT OR REPLACE INTO vector_chunks (
+                            chunk_id, project_id, document_id, version_id, chunk_index,
+                            access_scope, source_sha256, model_name, model_version,
+                            dimensions, chunking_profile, content, embedding_blob
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            rec.chunk_id,
+                            rec.project_id,
+                            rec.document_id,
+                            rec.version_id,
+                            rec.chunk_index,
+                            rec.access_scope,
+                            rec.source_sha256,
+                            rec.model_name,
+                            rec.model_version,
+                            self._dimensions,
+                            rec.chunking_profile,
+                            rec.content,
+                            blob,
+                        ),
+                    )
+                    if self._sqlite_vec_loaded:
+                        self._upsert_vector_index_record(rec, blob)
         return len(records)
 
     def _run_knn(
@@ -306,35 +322,51 @@ class SqliteVecVectorStore(VectorStore):
         if not record_count:
             return []
 
-        expected_count = min(top_k, record_count)
-        rows = self._conn.execute(
-            """
-            WITH knn_matches AS (
-                SELECT chunk_id, distance
-                FROM vec_chunks_index
-                WHERE embedding MATCH ? AND k = ? AND acl_partition = ?
-            )
-            SELECT vc.chunk_id, vc.project_id, vc.document_id, vc.version_id,
-                   vc.chunk_index, vc.access_scope, vc.source_sha256, vc.model_name,
-                   vc.dimensions, vc.chunking_profile, vc.content, knn_matches.distance
-            FROM knn_matches
-            JOIN vector_chunks AS vc ON vc.chunk_id = knn_matches.chunk_id
-            WHERE vc.project_id = ? AND vc.document_id = ?
-            ORDER BY knn_matches.distance ASC, vc.chunk_id ASC
-            """,
-            (
-                query_embedding,
-                top_k,
-                partition_key,
-                project_id,
-                document_id,
-            ),
-        ).fetchall()
-        if len(rows) != expected_count:
-            raise RuntimeError(
-                "sqlite-vec returned an incomplete partition result; refusing retrieval."
-            )
-        return rows
+        knn_limit = min(record_count, top_k + 1)
+        while True:
+            rows = self._conn.execute(
+                """
+                WITH knn_matches AS (
+                    SELECT chunk_id, distance, acl_partition, embedding
+                    FROM vec_chunks_index
+                    WHERE embedding MATCH ? AND k = ? AND acl_partition = ?
+                )
+                SELECT knn_matches.chunk_id AS index_chunk_id,
+                       knn_matches.acl_partition, knn_matches.embedding AS index_embedding,
+                       vc.chunk_id AS source_chunk_id, vc.project_id, vc.document_id,
+                       vc.version_id, vc.chunk_index, vc.access_scope, vc.source_sha256,
+                       vc.model_name, vc.dimensions, vc.chunking_profile, vc.content,
+                       vc.embedding_blob, knn_matches.distance
+                FROM knn_matches
+                LEFT JOIN vector_chunks AS vc
+                  ON vc.chunk_id = knn_matches.chunk_id
+                 AND vc.project_id = ? AND vc.document_id = ?
+                """,
+                (
+                    query_embedding,
+                    knn_limit,
+                    partition_key,
+                    project_id,
+                    document_id,
+                ),
+            ).fetchall()
+            if len(rows) != knn_limit:
+                raise RuntimeError(
+                    "sqlite-vec returned an incomplete partition result; refusing retrieval."
+                )
+            if any(not self._index_matches_record(row, partition_key) for row in rows):
+                raise RuntimeError(
+                    "sqlite-vec index contents do not match authoritative chunk records."
+                )
+
+            rows.sort(key=lambda row: (float(row["distance"]), row["index_chunk_id"]))
+            if (
+                knn_limit == record_count
+                or len(rows) <= top_k
+                or float(rows[top_k - 1]["distance"]) != float(rows[top_k]["distance"])
+            ):
+                return rows
+            knn_limit = min(record_count, max(knn_limit + 1, knn_limit * 2))
 
     def _python_fallback_search(
         self,
@@ -354,30 +386,33 @@ class SqliteVecVectorStore(VectorStore):
             """,
             [project_id, *allowed_document_ids],
         ).fetchall()
-        scored: list[dict[str, Any]] = []
+        scored: list[tuple[float, dict[str, Any]]] = []
         for row in rows:
             score = _cosine_similarity(
                 query_embedding,
                 _unpack_f32(row["embedding_blob"], self._dimensions),
             )
             scored.append(
-                {
-                    "chunkId": row["chunk_id"],
-                    "projectId": row["project_id"],
-                    "documentId": row["document_id"],
-                    "versionId": row["version_id"],
-                    "chunkIndex": row["chunk_index"],
-                    "accessScope": row["access_scope"],
-                    "sourceSha256": row["source_sha256"],
-                    "modelName": row["model_name"],
-                    "dimensions": row["dimensions"],
-                    "chunkingProfile": row["chunking_profile"],
-                    "content": row["content"],
-                    "similarityScore": round(max(0.0, min(1.0, score)), 4),
-                }
+                (
+                    score,
+                    {
+                        "chunkId": row["chunk_id"],
+                        "projectId": row["project_id"],
+                        "documentId": row["document_id"],
+                        "versionId": row["version_id"],
+                        "chunkIndex": row["chunk_index"],
+                        "accessScope": row["access_scope"],
+                        "sourceSha256": row["source_sha256"],
+                        "modelName": row["model_name"],
+                        "dimensions": row["dimensions"],
+                        "chunkingProfile": row["chunking_profile"],
+                        "content": row["content"],
+                        "similarityScore": round(max(0.0, min(1.0, score)), 4),
+                    },
+                )
             )
-        scored.sort(key=lambda item: (-item["similarityScore"], item["chunkId"]))
-        return scored[:top_k]
+        scored.sort(key=lambda item: (-item[0], item[1]["chunkId"]))
+        return [item for _, item in scored[:top_k]]
 
     def search_authorized(
         self,
@@ -386,135 +421,145 @@ class SqliteVecVectorStore(VectorStore):
         allowed_document_ids: list[int],
         top_k: int = 6,
     ) -> list[dict[str, Any]]:
-        self._validate_dimensions(query_embedding)
-        if not allowed_document_ids:
-            return []  # Fail closed when caller has no authorized documents
+        """Return nearest authorized chunks; break equal-distance ties by chunk ID."""
+        with self._connection_lock:
+            self._validate_dimensions(query_embedding)
+            if not allowed_document_ids:
+                return []  # Fail closed when caller has no authorized documents
 
-        result_limit = max(1, int(top_k))
-        safe_ids = sorted({int(document_id) for document_id in allowed_document_ids})
-        if not self._sqlite_vec_loaded:
-            if self._require_sqlite_vec:
-                raise RuntimeError("sqlite-vec is required but unavailable; refusing retrieval.")
-            return self._python_fallback_search(
-                int(project_id),
-                query_embedding,
-                safe_ids,
-                result_limit,
-            )
+            result_limit = max(1, int(top_k))
+            safe_ids = sorted({int(document_id) for document_id in allowed_document_ids})
+            if not self._sqlite_vec_loaded:
+                if self._require_sqlite_vec:
+                    raise RuntimeError("sqlite-vec is required but unavailable; refusing retrieval.")
+                return self._python_fallback_search(
+                    int(project_id),
+                    query_embedding,
+                    safe_ids,
+                    result_limit,
+                )
 
-        query_blob = _pack_f32(query_embedding)
-        matches: list[dict[str, Any]] = []
-        with self._conn:
-            self._conn.execute("BEGIN")
-            for document_id in safe_ids:
-                partition_key = self._partition_key(int(project_id), document_id)
-                try:
-                    rows = self._run_knn(
-                        int(project_id),
-                        document_id,
-                        partition_key,
-                        query_blob,
-                        result_limit,
-                    )
-                except sqlite3.Error as exc:
-                    raise RuntimeError("sqlite-vec KNN retrieval failed; refusing fallback.") from exc
-                for row in rows:
-                    similarity = 1.0 - float(row["distance"])
-                    matches.append(
-                        {
-                            "chunkId": row["chunk_id"],
-                            "projectId": row["project_id"],
-                            "documentId": row["document_id"],
-                            "versionId": row["version_id"],
-                            "chunkIndex": row["chunk_index"],
-                            "accessScope": row["access_scope"],
-                            "sourceSha256": row["source_sha256"],
-                            "modelName": row["model_name"],
-                            "dimensions": row["dimensions"],
-                            "chunkingProfile": row["chunking_profile"],
-                            "content": row["content"],
-                            "similarityScore": round(max(0.0, min(1.0, similarity)), 4),
-                        }
-                    )
-        matches.sort(key=lambda item: (-item["similarityScore"], item["chunkId"]))
-        return matches[:result_limit]
+            query_blob = _pack_f32(query_embedding)
+            matches: list[tuple[float, dict[str, Any]]] = []
+            with self._conn:
+                self._conn.execute("BEGIN")
+                for document_id in safe_ids:
+                    partition_key = self._partition_key(int(project_id), document_id)
+                    try:
+                        rows = self._run_knn(
+                            int(project_id),
+                            document_id,
+                            partition_key,
+                            query_blob,
+                            result_limit,
+                        )
+                    except sqlite3.Error as exc:
+                        raise RuntimeError("sqlite-vec KNN retrieval failed; refusing fallback.") from exc
+                    for row in rows:
+                        distance = float(row["distance"])
+                        similarity = 1.0 - distance
+                        matches.append(
+                            (
+                                distance,
+                                {
+                                    "chunkId": row["source_chunk_id"],
+                                    "projectId": row["project_id"],
+                                    "documentId": row["document_id"],
+                                    "versionId": row["version_id"],
+                                    "chunkIndex": row["chunk_index"],
+                                    "accessScope": row["access_scope"],
+                                    "sourceSha256": row["source_sha256"],
+                                    "modelName": row["model_name"],
+                                    "dimensions": row["dimensions"],
+                                    "chunkingProfile": row["chunking_profile"],
+                                    "content": row["content"],
+                                    "similarityScore": round(max(0.0, min(1.0, similarity)), 4),
+                                },
+                            )
+                        )
+            matches.sort(key=lambda item: (item[0], item[1]["chunkId"]))
+            return [item for _, item in matches[:result_limit]]
 
     def delete_by_document(self, project_id: int, document_id: int) -> int:
-        with self._conn:
-            self._conn.execute("BEGIN IMMEDIATE")
-            chunk_ids = [
-                r["chunk_id"]
-                for r in self._conn.execute(
-                    "SELECT chunk_id FROM vector_chunks WHERE project_id = ? AND document_id = ?",
+        with self._connection_lock:
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                chunk_ids = [
+                    r["chunk_id"]
+                    for r in self._conn.execute(
+                        "SELECT chunk_id FROM vector_chunks WHERE project_id = ? AND document_id = ?",
+                        (int(project_id), int(document_id)),
+                    ).fetchall()
+                ]
+                if not chunk_ids:
+                    return 0
+                if self._sqlite_vec_loaded:
+                    placeholders = ",".join("?" for _ in chunk_ids)
+                    self._conn.execute(
+                        f"DELETE FROM vec_chunks_index WHERE chunk_id IN ({placeholders})",
+                        chunk_ids,
+                    )
+                cur = self._conn.execute(
+                    "DELETE FROM vector_chunks WHERE project_id = ? AND document_id = ?",
                     (int(project_id), int(document_id)),
-                ).fetchall()
-            ]
-            if not chunk_ids:
-                return 0
-            if self._sqlite_vec_loaded:
-                placeholders = ",".join("?" for _ in chunk_ids)
-                self._conn.execute(
-                    f"DELETE FROM vec_chunks_index WHERE chunk_id IN ({placeholders})",
-                    chunk_ids,
                 )
-            cur = self._conn.execute(
-                "DELETE FROM vector_chunks WHERE project_id = ? AND document_id = ?",
-                (int(project_id), int(document_id)),
-            )
-            return cur.rowcount
+                return cur.rowcount
 
     def reconcile_with_authorized_ids(self, project_id: int, valid_document_ids: set[int]) -> int:
         """Delete orphaned vector records whose SQL Server document_id no longer exists."""
-        with self._conn:
-            self._conn.execute("BEGIN IMMEDIATE")
-            existing = {
-                r["document_id"]
-                for r in self._conn.execute(
-                    "SELECT DISTINCT document_id FROM vector_chunks WHERE project_id = ?",
-                    (int(project_id),),
-                ).fetchall()
-            }
-            orphans = existing - set(valid_document_ids)
-            if not orphans:
-                return 0
-            placeholders = ",".join("?" for _ in orphans)
-            params = [int(project_id), *sorted(orphans)]
-            chunk_ids = [
-                row["chunk_id"]
-                for row in self._conn.execute(
+        with self._connection_lock:
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                existing = {
+                    r["document_id"]
+                    for r in self._conn.execute(
+                        "SELECT DISTINCT document_id FROM vector_chunks WHERE project_id = ?",
+                        (int(project_id),),
+                    ).fetchall()
+                }
+                orphans = existing - set(valid_document_ids)
+                if not orphans:
+                    return 0
+                placeholders = ",".join("?" for _ in orphans)
+                params = [int(project_id), *sorted(orphans)]
+                chunk_ids = [
+                    row["chunk_id"]
+                    for row in self._conn.execute(
+                        f"""
+                        SELECT chunk_id FROM vector_chunks
+                        WHERE project_id = ? AND document_id IN ({placeholders})
+                        """,
+                        params,
+                    ).fetchall()
+                ]
+                if self._sqlite_vec_loaded and chunk_ids:
+                    chunk_placeholders = ",".join("?" for _ in chunk_ids)
+                    self._conn.execute(
+                        f"DELETE FROM vec_chunks_index WHERE chunk_id IN ({chunk_placeholders})",
+                        chunk_ids,
+                    )
+                removed = self._conn.execute(
                     f"""
-                    SELECT chunk_id FROM vector_chunks
+                    DELETE FROM vector_chunks
                     WHERE project_id = ? AND document_id IN ({placeholders})
                     """,
                     params,
-                ).fetchall()
-            ]
-            if self._sqlite_vec_loaded and chunk_ids:
-                chunk_placeholders = ",".join("?" for _ in chunk_ids)
-                self._conn.execute(
-                    f"DELETE FROM vec_chunks_index WHERE chunk_id IN ({chunk_placeholders})",
-                    chunk_ids,
-                )
-            removed = self._conn.execute(
-                f"""
-                DELETE FROM vector_chunks
-                WHERE project_id = ? AND document_id IN ({placeholders})
-                """,
-                params,
-            ).rowcount
-        return removed
+                ).rowcount
+            return removed
 
     def get_stats(self) -> dict[str, Any]:
-        count = self._conn.execute("SELECT COUNT(*) FROM vector_chunks").fetchone()[0]
-        return {
-            "store_type": "sqlite-vec" if self._sqlite_vec_loaded else "sqlite-test-fallback",
-            "retrieval_engine": "sqlite-vec-knn" if self._sqlite_vec_loaded else "python-cosine-fallback",
-            "sqlite_vec_loaded": self._sqlite_vec_loaded,
-            "db_path": str(self._db_path),
-            "dimensions": self._dimensions,
-            "model_name": self._model_name,
-            "chunk_count": int(count),
-        }
+        with self._connection_lock:
+            count = self._conn.execute("SELECT COUNT(*) FROM vector_chunks").fetchone()[0]
+            return {
+                "store_type": "sqlite-vec" if self._sqlite_vec_loaded else "sqlite-test-fallback",
+                "retrieval_engine": "sqlite-vec-knn" if self._sqlite_vec_loaded else "python-cosine-fallback",
+                "sqlite_vec_loaded": self._sqlite_vec_loaded,
+                "db_path": str(self._db_path),
+                "dimensions": self._dimensions,
+                "model_name": self._model_name,
+                "chunk_count": int(count),
+            }
 
     def close(self) -> None:
-        self._conn.close()
+        with self._connection_lock:
+            self._conn.close()

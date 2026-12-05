@@ -35,16 +35,23 @@ The project already has a local SQLite/Ollama RAG proof of concept. Its current 
 
 The local Python adapter uses sqlite-vec cosine KNN with a `project_id:document_id`
 partition key. After the .NET authorization boundary supplies permitted document
-IDs, the adapter requests up to `top_k` neighbors independently from each allowed
-partition and merges by cosine similarity. This returns the exact global top-K
-within that authorized union: a chunk outside the first K of its own partition
-cannot be in the first K of the union. Unauthorized partitions are never part
-of a KNN request. Empty ACL input returns no results.
+IDs, the adapter requests at least `top_k + 1` neighbors independently from each
+allowed partition. If the `top_k` boundary is tied, it expands that partition's
+candidate set until the tie is resolved or the partition is exhausted. It merges
+using unrounded cosine distance and breaks exact ties by ascending chunk ID;
+public similarity scores are rounded only after ranking. This returns the exact
+global top-K within that authorized union: a chunk outside the first K of its
+own partition cannot be in the first K of the union. Unauthorized partitions
+are never part of a KNN request. Empty ACL input returns no results.
 
-The adapter checks authoritative/index counts for each queried partition and
-fails closed on mismatch or KNN errors. Insert/upsert, delete and reconciliation
-update the authoritative chunk table and vec0 index in one SQLite transaction;
-opening a vec-enabled store rebuilds the index from authoritative chunk records.
+Each store serializes access to its shared SQLite connection. The adapter checks
+authoritative/index counts for each queried partition and validates each returned
+KNN candidate's chunk identity, partition, and embedding bytes against the
+authoritative record; detected mismatches and KNN errors fail closed. This
+candidate check avoids a full index scan on every search. Insert/upsert, delete
+and reconciliation update the authoritative chunk table and vec0 index in one
+SQLite transaction; opening a vec-enabled store rebuilds the index from
+authoritative chunk records.
 When `REQUIRE_SQLITE_VEC=false`, Python cosine remains supported only if the
 extension cannot be loaded, and `get_stats()` labels that engine explicitly.
 KNN or consistency errors do not activate that fallback.
@@ -62,10 +69,10 @@ Windows 10 build 19045, Intel64 Family 6 Model 183:
 
 | Engine | Median latency |
 | --- | ---: |
-| sqlite-vec ACL-partitioned KNN | 285.191 ms |
-| Python cosine fallback | 85.056 ms |
+| sqlite-vec ACL-partitioned KNN | 301.350 ms |
+| Python cosine fallback | 88.034 ms |
 
-This synthetic local run measured sqlite-vec at 3.353x the Python fallback
+This synthetic local run measured sqlite-vec at 3.423x the Python fallback
 latency; it does not demonstrate a performance improvement. Per-document
 partition queries, ACL distribution, corpus shape, storage and hardware affect
 results. The benchmark is a reproducibility check, not an NFR acceptance test;

@@ -19,7 +19,10 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
+from typing import Any
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -119,6 +122,22 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
                 "SELECT chunk_id, acl_partition, embedding FROM vec_chunks_index ORDER BY chunk_id"
             ).fetchall()
         ]
+
+    def _assert_index_matches_source(self, store: SqliteVecVectorStore) -> None:
+        source = {
+            row["chunk_id"]: (
+                f'{row["project_id"]}:{row["document_id"]}',
+                row["embedding_blob"],
+            )
+            for row in store._conn.execute(
+                "SELECT chunk_id, project_id, document_id, embedding_blob FROM vector_chunks"
+            ).fetchall()
+        }
+        index = {
+            chunk_id: (partition, embedding)
+            for chunk_id, partition, embedding in self._index_entries(store)
+        }
+        self.assertEqual(index, source)
 
     def test_acl_filtering_deletion_and_reconciliation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -318,6 +337,182 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_close_scores_are_ranked_before_response_rounding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "close-scores.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                query = self._unit_vec(0)
+                lower_score = 0.90003
+                higher_score = 0.90004
+                store.upsert_chunks(
+                    [
+                        self._record(
+                            409,
+                            1,
+                            [lower_score, (1.0 - lower_score**2) ** 0.5] + [0.0] * 1022,
+                        ),
+                        self._record(
+                            410,
+                            2,
+                            [higher_score, (1.0 - higher_score**2) ** 0.5] + [0.0] * 1022,
+                        ),
+                    ]
+                )
+
+                hits = store.search_authorized(10, query, [1, 2], top_k=1)
+
+                self.assertEqual([hit["chunkId"] for hit in hits], [410])
+                self.assertEqual(hits[0]["similarityScore"], 0.9)
+            finally:
+                store.close()
+
+    def test_equal_scores_use_chunk_id_as_deterministic_tie_breaker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "equal-scores.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                equal_vector = [0.9, (1.0 - 0.9**2) ** 0.5] + [0.0] * 1022
+                store.upsert_chunks(
+                    [
+                        self._record(424, 1, equal_vector),
+                        self._record(423, 1, equal_vector),
+                        self._record(422, 1, equal_vector),
+                        self._record(421, 1, equal_vector),
+                        self._record(420, 2, equal_vector),
+                    ]
+                )
+
+                first = store.search_authorized(10, self._unit_vec(0), [1, 2], top_k=2)
+                second = store.search_authorized(10, self._unit_vec(0), [2, 1], top_k=2)
+
+                self.assertEqual([hit["chunkId"] for hit in first], [420, 421])
+                self.assertEqual([hit["chunkId"] for hit in second], [420, 421])
+            finally:
+                store.close()
+
+    def test_concurrent_upserts_of_same_chunk_are_serialized(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "concurrent-upserts.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            first = self._record(430, 1, self._unit_vec(0), content="first-write")
+            second = self._record(430, 1, self._unit_vec(1), content="second-write")
+            first_waiting = Event()
+            release_first = Event()
+            second_started = Event()
+            second_done = Event()
+            original_upsert_index = store._upsert_vector_index_record
+
+            def pause_first_index_write(rec: VectorChunkRecord, embedding: bytes) -> None:
+                if rec.content == "first-write":
+                    first_waiting.set()
+                    if not release_first.wait(5):
+                        raise TimeoutError("Timed out waiting to release the first index write.")
+                original_upsert_index(rec, embedding)
+
+            def write_second() -> int:
+                second_started.set()
+                result = store.upsert_chunks([second])
+                second_done.set()
+                return result
+
+            try:
+                with patch.object(
+                    store,
+                    "_upsert_vector_index_record",
+                    side_effect=pause_first_index_write,
+                ):
+                    with ThreadPoolExecutor(max_workers=2) as executor:
+                        first_future = executor.submit(store.upsert_chunks, [first])
+                        self.assertTrue(first_waiting.wait(2))
+                        second_future = executor.submit(write_second)
+                        self.assertTrue(second_started.wait(2))
+                        second_completed_while_first_paused = second_done.wait(0.2)
+                        release_first.set()
+                        self.assertEqual(first_future.result(timeout=5), 1)
+                        self.assertEqual(second_future.result(timeout=5), 1)
+
+                self.assertFalse(second_completed_while_first_paused)
+                self._assert_index_matches_source(store)
+                source = store._conn.execute(
+                    "SELECT content, embedding_blob FROM vector_chunks WHERE chunk_id = 430"
+                ).fetchone()
+                self.assertEqual(source["content"], "second-write")
+                hit = store.search_authorized(10, self._unit_vec(0), [1], top_k=1)[0]
+                self.assertEqual(hit["similarityScore"], 0.0)
+                self.assertEqual(hit["content"], "second-write")
+            finally:
+                release_first.set()
+                store.close()
+
+    def test_concurrent_search_and_upsert_preserve_index_parity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "concurrent-search-upsert.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            store.upsert_chunks(
+                [self._record(440, 1, self._unit_vec(0), content="before-upsert")]
+            )
+            search_entered = Event()
+            release_search = Event()
+            upsert_started = Event()
+            upsert_done = Event()
+            original_run_knn = store._run_knn
+
+            def pause_search(*args: Any, **kwargs: Any) -> list[sqlite3.Row]:
+                search_entered.set()
+                if not release_search.wait(5):
+                    raise TimeoutError("Timed out waiting to release the KNN query.")
+                return original_run_knn(*args, **kwargs)
+
+            def write_updated_chunk() -> int:
+                upsert_started.set()
+                result = store.upsert_chunks(
+                    [self._record(440, 1, self._unit_vec(1), content="after-upsert")]
+                )
+                upsert_done.set()
+                return result
+
+            try:
+                with patch.object(store, "_run_knn", side_effect=pause_search):
+                    with ThreadPoolExecutor(max_workers=2) as executor:
+                        search_future = executor.submit(
+                            store.search_authorized,
+                            10,
+                            self._unit_vec(0),
+                            [1],
+                            1,
+                        )
+                        self.assertTrue(search_entered.wait(2))
+                        upsert_future = executor.submit(write_updated_chunk)
+                        self.assertTrue(upsert_started.wait(2))
+                        upsert_completed_while_search_paused = upsert_done.wait(0.2)
+                        release_search.set()
+                        hits = search_future.result(timeout=5)
+                        self.assertEqual(upsert_future.result(timeout=5), 1)
+
+                self.assertFalse(upsert_completed_while_search_paused)
+                self.assertEqual(hits[0]["content"], "before-upsert")
+                self._assert_index_matches_source(store)
+                current = store._conn.execute(
+                    "SELECT content FROM vector_chunks WHERE chunk_id = 440"
+                ).fetchone()
+                self.assertEqual(current["content"], "after-upsert")
+            finally:
+                release_search.set()
+                store.close()
+
     def test_delete_reconciliation_and_startup_repair_remove_stale_index_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "reconcile.sqlite"
@@ -377,11 +572,13 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
                     content="replacement",
                 )
 
-                with patch.object(
-                    store,
-                    "_upsert_vector_index_record",
-                    side_effect=sqlite3.OperationalError("synthetic index write failure"),
-                ):
+                original_upsert_index = store._upsert_vector_index_record
+
+                def mutate_then_fail(rec: VectorChunkRecord, embedding: bytes) -> None:
+                    original_upsert_index(rec, embedding)
+                    raise sqlite3.OperationalError("synthetic failure after vec0 mutation")
+
+                with patch.object(store, "_upsert_vector_index_record", side_effect=mutate_then_fail):
                     with self.assertRaisesRegex(sqlite3.OperationalError, "synthetic"):
                         store.upsert_chunks([replacement])
 
@@ -390,6 +587,7 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
                 ).fetchone()
                 self.assertEqual(row["content"], "original")
                 self.assertEqual(self._index_entries(store), original_index)
+                self._assert_index_matches_source(store)
             finally:
                 store.close()
 
@@ -428,6 +626,75 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "inconsistent"):
                         store.search_authorized(10, self._unit_vec(0), [1])
                     fallback.assert_not_called()
+            finally:
+                store.close()
+
+    def test_same_count_embedding_mismatch_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "same-count-embedding-mismatch.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                store.upsert_chunks(
+                    [
+                        self._record(810, 1, self._unit_vec(1)),
+                        self._record(811, 1, self._unit_vec(2)),
+                    ]
+                )
+                replacement_embedding = store._conn.execute(
+                    "SELECT embedding_blob FROM vector_chunks WHERE chunk_id = 811"
+                ).fetchone()[0]
+                store._conn.execute(
+                    "UPDATE vec_chunks_index SET embedding = ? WHERE chunk_id = 810",
+                    (replacement_embedding,),
+                )
+                store._conn.commit()
+                self.assertEqual(
+                    store._conn.execute(
+                        "SELECT COUNT(*) FROM vec_chunks_index WHERE acl_partition = '10:1'"
+                    ).fetchone()[0],
+                    2,
+                )
+
+                with patch.object(store, "_python_fallback_search") as fallback:
+                    with self.assertRaisesRegex(RuntimeError, "contents do not match"):
+                        store.search_authorized(10, self._unit_vec(0), [1], top_k=2)
+                    fallback.assert_not_called()
+            finally:
+                store.close()
+
+    def test_same_count_partition_mismatch_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "same-count-partition-mismatch.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                store.upsert_chunks(
+                    [
+                        self._record(820, 1, self._unit_vec(0)),
+                        self._record(821, 2, self._unit_vec(1)),
+                    ]
+                )
+                entries = self._index_entries(store)
+                store._conn.execute("DELETE FROM vec_chunks_index WHERE chunk_id IN (820, 821)")
+                store._conn.executemany(
+                    """
+                    INSERT INTO vec_chunks_index (chunk_id, acl_partition, embedding)
+                    VALUES (?, ?, ?)
+                    """,
+                    [
+                        (chunk_id, "10:2" if chunk_id == 820 else "10:1", embedding)
+                        for chunk_id, _, embedding in entries
+                    ],
+                )
+                store._conn.commit()
+
+                with self.assertRaisesRegex(RuntimeError, "contents do not match"):
+                    store.search_authorized(10, self._unit_vec(0), [1, 2], top_k=1)
             finally:
                 store.close()
 
