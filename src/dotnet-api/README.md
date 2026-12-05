@@ -16,9 +16,11 @@ and `docs/architecture/ADR-012-local-ai-runtime.md`.
 
 ```bash
 # Terminal 1: Private Python AI, Hybrid OCR & separate SQLite+sqlite-vec vector service
+# Copy .env.example to .env (sets REQUIRE_SQLITE_VEC=true by default) or export directly:
 export PYTHON_SERVICE_TOKEN="replace-with-strong-secret"
+export REQUIRE_SQLITE_VEC="true"
 pip install -r src/ai/requirements.txt
-uvicorn app:app --app-dir src/ai --host 127.0.0.1 --port 8001
+uvicorn app:app --app-dir src/ai --env-file .env --host 127.0.0.1 --port 8001
 
 # Terminal 2: Authoritative .NET Core 8 API
 export PYTHON_SERVICE_URL="http://127.0.0.1:8001"

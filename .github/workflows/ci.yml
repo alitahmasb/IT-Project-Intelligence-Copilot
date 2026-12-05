@@ -30,6 +30,7 @@ jobs:
           python-version: "3.11"
       - run: |
           python3 -m py_compile \
+            src/ai/env_loader.py \
             src/ai/service_auth.py \
             src/ai/providers.py \
             src/ai/vector_store.py \

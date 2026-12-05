@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "ai"))
 
+from env_loader import is_sqlite_vec_required, load_dotenv_if_present  # noqa: E402
 from ocr.pdf_ocr_hybrid import (  # noqa: E402
     VERSION as OCR_VERSION,
     _select_signature_code,
@@ -168,6 +169,40 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
                     self.assertNotEqual(stats["store_type"], "sqlite-vec")
             finally:
                 store.close()
+
+    def test_require_sqlite_vec_fails_closed_and_env_loader_works(self) -> None:
+        # PR #10 / Codex P2: REQUIRE_SQLITE_VEC defaults to True (fail-closed) when unset
+        self.assertTrue(is_sqlite_vec_required({}))
+        self.assertTrue(is_sqlite_vec_required({"REQUIRE_SQLITE_VEC": "true"}))
+        self.assertFalse(is_sqlite_vec_required({"REQUIRE_SQLITE_VEC": "false"}))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_file = Path(tmpdir) / ".env"
+            env_file.write_text(
+                "# comment\nREQUIRE_SQLITE_VEC=true\nVECTOR_DB_PATH=\"custom/vec.sqlite\"\n",
+                encoding="utf-8",
+            )
+            env_map: dict[str, str] = {"VECTOR_DB_PATH": "already/exported.sqlite"}
+            loaded = load_dotenv_if_present(env_path=env_file, environ=env_map)
+            self.assertEqual(loaded, env_file)
+            self.assertEqual(env_map["REQUIRE_SQLITE_VEC"], "true")
+            # Explicit exported env var must not be overwritten by .env
+            self.assertEqual(env_map["VECTOR_DB_PATH"], "already/exported.sqlite")
+
+            # Verify fail-closed behavior when sqlite_vec is unavailable
+            try:
+                import sqlite_vec  # type: ignore[import-not-found]  # noqa: F401
+                has_sqlite_vec = True
+            except Exception:
+                has_sqlite_vec = False
+
+            if not has_sqlite_vec:
+                with self.assertRaises(RuntimeError):
+                    SqliteVecVectorStore(
+                        db_path=Path(tmpdir) / "strict.sqlite",
+                        dimensions=1024,
+                        require_sqlite_vec=True,
+                    )
 
 
 class TestOcr36001HybridOcrHelpers(unittest.TestCase):

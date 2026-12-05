@@ -22,6 +22,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from env_loader import is_sqlite_vec_required, load_dotenv_if_present
 from llm_tools import (
     analyze_meeting,
     build_knowledge_graph,
@@ -36,6 +37,10 @@ from ocr.pdf_ocr_hybrid import (
 from providers import EmbeddingDimensionError, get_default_providers, get_local_index_profile
 from service_auth import verify_internal_service_token
 from vector_store import SqliteVecVectorStore, VectorChunkRecord
+
+# Load repository `.env` (without overriding explicit process env vars) so Uvicorn
+# honors REQUIRE_SQLITE_VEC, PYTHON_SERVICE_TOKEN, and VECTOR_DB_PATH automatically.
+load_dotenv_if_present()
 
 app = FastAPI(
     title="Enterprise IT Project Intelligence — Private Python AI & Hybrid OCR Service",
@@ -60,7 +65,7 @@ def _get_vector_store() -> SqliteVecVectorStore:
             db_path=db_path,
             dimensions=profile.dimensions,
             model_name=profile.embedding_model,
-            require_sqlite_vec=os.environ.get("REQUIRE_SQLITE_VEC", "").lower() == "true",
+            require_sqlite_vec=is_sqlite_vec_required(),
         )
     return _VECTOR_STORE
 
@@ -143,16 +148,28 @@ def health() -> dict[str, Any]:
 
 @app.get("/ready")
 def ready() -> dict[str, Any]:
-    """Deployment readiness check: fails closed (503) if service token is not configured."""
+    """
+    Deployment readiness check:
+      - Fails closed (503) if PYTHON_SERVICE_TOKEN is not configured.
+      - Fails closed (503) if REQUIRE_SQLITE_VEC is enabled (default) and sqlite-vec cannot load.
+    """
     if not _get_configured_token():
         raise HTTPException(
             status_code=503,
             detail="Service not ready: PYTHON_SERVICE_TOKEN is required.",
         )
+    try:
+        store_stats = _get_vector_store().get_stats()
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Service not ready: {exc}",
+        ) from exc
     profile = get_local_index_profile()
     return {
         "status": "ready",
         "provider_profile": profile.to_dict(),
+        "vector_store": store_stats,
         "ocr_version": OCR_VERSION,
     }
 
