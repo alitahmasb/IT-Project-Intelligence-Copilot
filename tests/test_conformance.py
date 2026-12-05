@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src" / "ai"))
@@ -89,11 +91,45 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
         vec[index] = 1.0
         return vec
 
+    def _record(
+        self,
+        chunk_id: int,
+        document_id: int,
+        embedding: list[float],
+        *,
+        project_id: int = 10,
+        content: str | None = None,
+    ) -> VectorChunkRecord:
+        return VectorChunkRecord(
+            project_id=project_id,
+            document_id=document_id,
+            version_id=1,
+            chunk_id=chunk_id,
+            chunk_index=chunk_id,
+            access_scope="Project",
+            source_sha256=f"{chunk_id:064x}",
+            content=content or f"chunk {chunk_id}",
+            embedding=embedding,
+        )
+
+    def _index_entries(self, store: SqliteVecVectorStore) -> list[tuple[int, str, bytes]]:
+        return [
+            (row["chunk_id"], row["acl_partition"], row["embedding"])
+            for row in store._conn.execute(
+                "SELECT chunk_id, acl_partition, embedding FROM vec_chunks_index ORDER BY chunk_id"
+            ).fetchall()
+        ]
+
     def test_acl_filtering_deletion_and_reconciliation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "vectors.sqlite"
-            store = SqliteVecVectorStore(db_path=db_path, dimensions=1024)
+            store = SqliteVecVectorStore(
+                db_path=db_path,
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
             try:
+                self.assertTrue(store.sqlite_vec_loaded)
                 # Reject incompatible 768d vector
                 bad_rec = VectorChunkRecord(
                     project_id=10,
@@ -164,11 +200,261 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
                 stats = store.get_stats()
                 self.assertEqual(stats["chunk_count"], 0)
                 self.assertEqual(stats["dimensions"], 1024)
-                # Honest reporting: never claim sqlite-vec if extension is not loaded
-                if not stats["sqlite_vec_loaded"]:
-                    self.assertNotEqual(stats["store_type"], "sqlite-vec")
+                self.assertEqual(stats["store_type"], "sqlite-vec")
+                self.assertEqual(stats["retrieval_engine"], "sqlite-vec-knn")
+                self.assertEqual(self._index_entries(store), [])
             finally:
                 store.close()
+
+    def test_real_knn_order_top_k_and_response_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "knn.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                query = self._unit_vec(0)
+                nearest = [0.9, (1.0 - 0.9**2) ** 0.5] + [0.0] * 1022
+                second = [0.8, 0.6] + [0.0] * 1022
+                third = [0.6, 0.8] + [0.0] * 1022
+                store.upsert_chunks(
+                    [
+                        self._record(101, 1, third),
+                        self._record(102, 1, nearest),
+                        self._record(103, 2, second),
+                    ]
+                )
+
+                hits = store.search_authorized(10, query, [1, 2], top_k=2)
+
+                self.assertEqual([hit["chunkId"] for hit in hits], [102, 103])
+                self.assertGreater(hits[0]["similarityScore"], hits[1]["similarityScore"])
+                self.assertEqual(
+                    set(hits[0]),
+                    {
+                        "chunkId",
+                        "projectId",
+                        "documentId",
+                        "versionId",
+                        "chunkIndex",
+                        "accessScope",
+                        "sourceSha256",
+                        "modelName",
+                        "dimensions",
+                        "chunkingProfile",
+                        "content",
+                        "similarityScore",
+                    },
+                )
+                self.assertTrue(store.sqlite_vec_loaded)
+            finally:
+                store.close()
+
+    def test_acl_partition_returns_nearest_authorized_past_global_top_k(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "acl.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                query = self._unit_vec(0)
+                store.upsert_chunks(
+                    [
+                        self._record(201, 99, query, content="unauthorized closest"),
+                        self._record(202, 1, [0.9, (1.0 - 0.9**2) ** 0.5] + [0.0] * 1022),
+                        self._record(203, 2, [0.8, 0.6] + [0.0] * 1022),
+                        self._record(204, 3, [0.7, (1.0 - 0.7**2) ** 0.5] + [0.0] * 1022),
+                    ]
+                )
+
+                hits = store.search_authorized(10, query, [3, 2, 1], top_k=2)
+
+                self.assertEqual([hit["chunkId"] for hit in hits], [202, 203])
+                self.assertNotIn(99, [hit["documentId"] for hit in hits])
+                self.assertNotIn("unauthorized closest", [hit["content"] for hit in hits])
+            finally:
+                store.close()
+
+    def test_empty_acl_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "empty-acl.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                store.upsert_chunks([self._record(301, 1, self._unit_vec(0))])
+                self.assertEqual(
+                    store.search_authorized(10, self._unit_vec(0), [], top_k=1),
+                    [],
+                )
+            finally:
+                store.close()
+
+    def test_upsert_changed_embedding_updates_knn_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "upsert.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                store.upsert_chunks([self._record(401, 1, self._unit_vec(1))])
+                old_hit = store.search_authorized(10, self._unit_vec(0), [1])[0]
+                self.assertEqual(old_hit["similarityScore"], 0.0)
+
+                store.upsert_chunks([self._record(401, 1, self._unit_vec(0))])
+
+                hit = store.search_authorized(10, self._unit_vec(0), [1])[0]
+                self.assertEqual(hit["chunkId"], 401)
+                self.assertEqual(hit["similarityScore"], 1.0)
+                self.assertEqual(len(self._index_entries(store)), 1)
+                authoritative = store._conn.execute(
+                    "SELECT embedding_blob FROM vector_chunks WHERE chunk_id = 401"
+                ).fetchone()[0]
+                self.assertEqual(self._index_entries(store)[0][2], authoritative)
+            finally:
+                store.close()
+
+    def test_delete_reconciliation_and_startup_repair_remove_stale_index_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "reconcile.sqlite"
+            store = SqliteVecVectorStore(
+                db_path,
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            store.upsert_chunks(
+                [
+                    self._record(501, 1, self._unit_vec(0)),
+                    self._record(502, 2, self._unit_vec(1)),
+                ]
+            )
+            self.assertEqual(store.delete_by_document(10, 1), 1)
+            self.assertEqual([entry[0] for entry in self._index_entries(store)], [502])
+            self.assertEqual(store.reconcile_with_authorized_ids(10, set()), 1)
+            self.assertEqual(self._index_entries(store), [])
+
+            store.upsert_chunks([self._record(503, 3, self._unit_vec(2))])
+            embedding = store._conn.execute(
+                "SELECT embedding_blob FROM vector_chunks WHERE chunk_id = 503"
+            ).fetchone()[0]
+            store._conn.execute(
+                "INSERT INTO vec_chunks_index (chunk_id, acl_partition, embedding) VALUES (?, ?, ?)",
+                (999, "10:999", embedding),
+            )
+            store._conn.commit()
+            store.close()
+
+            reopened = SqliteVecVectorStore(
+                db_path,
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                self.assertEqual([entry[0] for entry in self._index_entries(reopened)], [503])
+            finally:
+                reopened.close()
+
+    def test_upsert_exception_rolls_back_authoritative_and_vec_records(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "rollback.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                store.upsert_chunks(
+                    [self._record(601, 1, self._unit_vec(0), content="original")]
+                )
+                original_index = self._index_entries(store)
+                replacement = self._record(
+                    601,
+                    1,
+                    self._unit_vec(1),
+                    content="replacement",
+                )
+
+                with patch.object(
+                    store,
+                    "_upsert_vector_index_record",
+                    side_effect=sqlite3.OperationalError("synthetic index write failure"),
+                ):
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "synthetic"):
+                        store.upsert_chunks([replacement])
+
+                row = store._conn.execute(
+                    "SELECT content FROM vector_chunks WHERE chunk_id = 601"
+                ).fetchone()
+                self.assertEqual(row["content"], "original")
+                self.assertEqual(self._index_entries(store), original_index)
+            finally:
+                store.close()
+
+    def test_strict_knn_error_fails_without_python_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "knn-failure.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                store.upsert_chunks([self._record(701, 1, self._unit_vec(0))])
+                with patch.object(
+                    store,
+                    "_run_knn",
+                    side_effect=sqlite3.OperationalError("synthetic KNN failure"),
+                ), patch.object(store, "_python_fallback_search") as fallback:
+                    with self.assertRaisesRegex(RuntimeError, "KNN retrieval failed"):
+                        store.search_authorized(10, self._unit_vec(0), [1])
+                    fallback.assert_not_called()
+            finally:
+                store.close()
+
+    def test_index_inconsistency_fails_closed_without_python_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "inconsistent.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=True,
+            )
+            try:
+                store.upsert_chunks([self._record(801, 1, self._unit_vec(0))])
+                store._conn.execute("DELETE FROM vec_chunks_index WHERE chunk_id = 801")
+                store._conn.commit()
+                with patch.object(store, "_python_fallback_search") as fallback:
+                    with self.assertRaisesRegex(RuntimeError, "inconsistent"):
+                        store.search_authorized(10, self._unit_vec(0), [1])
+                    fallback.assert_not_called()
+            finally:
+                store.close()
+
+    def test_non_strict_missing_extension_uses_labeled_python_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(sys.modules, {"sqlite_vec": None}):
+            store = SqliteVecVectorStore(
+                Path(tmpdir) / "fallback.sqlite",
+                dimensions=1024,
+                require_sqlite_vec=False,
+            )
+            try:
+                store.upsert_chunks([self._record(901, 1, self._unit_vec(0))])
+                hits = store.search_authorized(10, self._unit_vec(0), [1])
+                self.assertEqual([hit["chunkId"] for hit in hits], [901])
+                self.assertEqual(store.get_stats()["retrieval_engine"], "python-cosine-fallback")
+                self.assertFalse(store.sqlite_vec_loaded)
+            finally:
+                store.close()
+
+    def test_strict_missing_extension_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(sys.modules, {"sqlite_vec": None}):
+            with self.assertRaisesRegex(RuntimeError, "required but unavailable"):
+                SqliteVecVectorStore(
+                    Path(tmpdir) / "strict-missing.sqlite",
+                    dimensions=1024,
+                    require_sqlite_vec=True,
+                )
 
     def test_require_sqlite_vec_fails_closed_and_env_loader_works(self) -> None:
         # PR #10 / Codex P2: REQUIRE_SQLITE_VEC defaults to True (fail-closed) when unset
