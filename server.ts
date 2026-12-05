@@ -40,6 +40,7 @@ import {
   type MeetingAnalysisResult,
 } from './src/server/pythonTools.ts';
 import { seedSampleWorkspaceForUser } from './src/server/seed.ts';
+import { validateLocalPath } from './src/server/validation.ts';
 
 const ACTION_STATUSES = new Set([
   'Open',
@@ -1512,16 +1513,8 @@ async function startServer() {
   });
 
   // =========================================================================
-  // ADMIN: Per-User Local System Folder Roots & Project-to-Folder Mapping
+  // ADMIN: Per-User Browser-Assisted Folder Roots & Project-to-Folder Mapping
   // =========================================================================
-  function validateLocalPath(raw: unknown): string | null {
-    if (typeof raw !== 'string') return null;
-    const cleaned = raw.trim();
-    if (!cleaned || cleaned.length > 500) return null;
-    if (cleaned.includes('\0') || /[\r\n]/.test(cleaned)) return null;
-    if (/(^|[\\/])\.\.([\\/]|$)/.test(cleaned)) return null;
-    return cleaned;
-  }
 
   app.get('/api/v1/admin/folder-roots', requireAuth, async (req: AuthRequest, res) => {
     try {

@@ -81,17 +81,30 @@ export async function recordAudit(params: {
   outcome: 'Allowed' | 'Denied' | 'Error';
   correlationId?: string;
   failClosed?: boolean;
+  writeAudit?: (entry: {
+    actorUid: string;
+    operation: string;
+    targetType: string;
+    targetId: string;
+    outcome: 'Allowed' | 'Denied' | 'Error';
+    correlationId: string;
+  }) => Promise<void>;
 }): Promise<string> {
   const correlationId = params.correlationId || crypto.randomBytes(6).toString('hex');
+  const entry = {
+    actorUid: params.actorUid,
+    operation: params.operation,
+    targetType: params.targetType,
+    targetId: String(params.targetId),
+    outcome: params.outcome,
+    correlationId,
+  };
   try {
-    await db.insert(auditLogs).values({
-      actorUid: params.actorUid,
-      operation: params.operation,
-      targetType: params.targetType,
-      targetId: String(params.targetId),
-      outcome: params.outcome,
-      correlationId,
-    });
+    if (params.writeAudit) {
+      await params.writeAudit(entry);
+    } else {
+      await db.insert(auditLogs).values(entry);
+    }
   } catch (error) {
     console.error('Audit log insert failed:', error);
     if (params.failClosed !== false) {

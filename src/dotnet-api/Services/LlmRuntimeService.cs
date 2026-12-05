@@ -39,6 +39,22 @@ public sealed class LlmRuntimeService
         _config = config;
     }
 
+    private (string BaseUrl, string ServiceToken) GetPythonServiceSettings()
+    {
+        var pythonBaseUrl = (_config["PYTHON_SERVICE_URL"]
+            ?? Environment.GetEnvironmentVariable("PYTHON_SERVICE_URL")
+            ?? "http://127.0.0.1:8001").TrimEnd('/');
+        var serviceToken = _config["PYTHON_SERVICE_TOKEN"]
+            ?? Environment.GetEnvironmentVariable("PYTHON_SERVICE_TOKEN");
+        if (string.IsNullOrWhiteSpace(serviceToken))
+        {
+            throw new InvalidOperationException(
+                "PYTHON_SERVICE_TOKEN is required for private Python service calls (fail-closed)."
+            );
+        }
+        return (pythonBaseUrl, serviceToken);
+    }
+
     public async Task<float[]> EmbedTextAsync(string text, CancellationToken ct = default)
     {
         var baseUrl = (_config["OLLAMA_BASE_URL"] ?? Environment.GetEnvironmentVariable("OLLAMA_BASE_URL") ?? DefaultOllamaUrl).TrimEnd('/');
@@ -69,6 +85,68 @@ public sealed class LlmRuntimeService
         }
 
         return values;
+    }
+
+    /// <summary>
+    /// ADR-011 Retrieval Second: queries the physically separate Python vector store (SQLite + sqlite-vec)
+    /// strictly restricted to SQL Server-authorized document IDs, then revalidates every returned hit.
+    /// </summary>
+    public async Task<IReadOnlyList<AuthorizedChunk>> SearchAuthorizedVectorsAsync(
+        int projectId,
+        float[] queryEmbedding,
+        IReadOnlyDictionary<int, string> authorizedDocTitles,
+        int topK = 6,
+        CancellationToken ct = default)
+    {
+        if (authorizedDocTitles.Count == 0)
+        {
+            return Array.Empty<AuthorizedChunk>(); // Fail closed
+        }
+
+        var (pythonBaseUrl, serviceToken) = GetPythonServiceSettings();
+        var allowedIds = authorizedDocTitles.Keys.ToArray();
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{pythonBaseUrl}/api/v1/tools/vectors/search")
+        {
+            Content = JsonContent.Create(new
+            {
+                project_id = projectId,
+                query_embedding = queryEmbedding,
+                allowed_document_ids = allowedIds,
+                top_k = topK
+            })
+        };
+        req.Headers.Add("X-Internal-Service-Token", serviceToken);
+
+        using var response = await _http.SendAsync(req, ct);
+        response.EnsureSuccessStatusCode();
+
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var results = new List<AuthorizedChunk>();
+        if (doc.RootElement.TryGetProperty("hits", out var hitsElem) && hitsElem.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var hit in hitsElem.EnumerateArray())
+            {
+                var docId = hit.GetProperty("documentId").GetInt32();
+                // Defense-in-depth citation/chunk revalidation against SQL Server authorized set
+                if (!authorizedDocTitles.TryGetValue(docId, out var title))
+                {
+                    continue;
+                }
+
+                results.Add(new AuthorizedChunk(
+                    hit.GetProperty("chunkId").GetInt32(),
+                    docId,
+                    hit.GetProperty("versionId").GetInt32(),
+                    title,
+                    hit.GetProperty("accessScope").GetString() ?? "Project",
+                    hit.GetProperty("content").GetString() ?? "",
+                    hit.GetProperty("similarityScore").GetDouble()
+                ));
+            }
+        }
+
+        return results;
     }
 
     public async Task<ChatAnswerResponse> AnswerWithAuthorizedEvidenceAsync(
@@ -142,12 +220,7 @@ public sealed class LlmRuntimeService
     /// </summary>
     public async Task<JsonDocument> InvokePythonToolAsync(string toolRoute, object payload, CancellationToken ct = default)
     {
-        var pythonBaseUrl = (_config["PYTHON_SERVICE_URL"] ?? Environment.GetEnvironmentVariable("PYTHON_SERVICE_URL") ?? "http://127.0.0.1:8001").TrimEnd('/');
-        var serviceToken = _config["PYTHON_SERVICE_TOKEN"] ?? Environment.GetEnvironmentVariable("PYTHON_SERVICE_TOKEN");
-        if (string.IsNullOrWhiteSpace(serviceToken))
-        {
-            throw new InvalidOperationException("PYTHON_SERVICE_TOKEN is required for private Python service calls (fail-closed).");
-        }
+        var (pythonBaseUrl, serviceToken) = GetPythonServiceSettings();
 
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{pythonBaseUrl}/api/v1/tools/{toolRoute.TrimStart('/')}")
         {

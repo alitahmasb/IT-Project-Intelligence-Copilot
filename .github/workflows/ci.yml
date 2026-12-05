@@ -1,0 +1,55 @@
+name: Conformance & Security CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  frontend-and-policy-tests:
+    name: TypeScript Lint, Build & Security Policy Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npx tsx --test tests/policy.test.ts
+
+  python-conformance-tests:
+    name: Python AI, Vector Store & Fail-Closed Auth Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python3 -m py_compile \
+            src/ai/service_auth.py \
+            src/ai/providers.py \
+            src/ai/vector_store.py \
+            src/ai/app.py \
+            src/ai/llm_tools.py \
+            src/ai/ocr/pdf_ocr_hybrid.py
+      - run: python3 -m unittest discover -s tests -v
+
+  dotnet-sqlserver-build:
+    name: .NET 8 Authoritative API Build (SQL Server Boundary)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Verify zero PostgreSQL/Npgsql/pgvector dependencies in .NET API
+        run: |
+          if grep -rnEi --include='*.cs' --include='*.csproj' 'using\s+Npgsql|NpgsqlDataSource|NpgsqlConnection|PackageReference.*(Npgsql|Pgvector)' src/dotnet-api/; then
+            echo "ERROR: PostgreSQL/Npgsql/Pgvector dependency found in authoritative .NET API!"
+            exit 1
+          fi
+      - run: dotnet build src/dotnet-api/ProjectIntelligence.Api.csproj --configuration Release
