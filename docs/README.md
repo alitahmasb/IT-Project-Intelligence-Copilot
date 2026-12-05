@@ -10,6 +10,7 @@ This documentation set translates the Enterprise IT Project Intelligence Copilot
 - [Security model and authorization-first RAG](security/security-model.md)
 - [Development setup and agent handoff workflow](development/setup-and-workflows.md)
 - [2026-11-24 implementation conformance audit](reviews/2026-11-24-implementation-conformance-audit.md)
+- [2026-12-04 Project 360 main-branch conformance review](reviews/2026-12-04-project-360-main-conformance-review.md)
 
 ## Product
 

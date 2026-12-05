@@ -2,8 +2,6 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { and, cosineDistance, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
 import {
@@ -29,15 +27,12 @@ import {
   canReviewProjectProposals,
   recordAudit,
 } from './src/server/policy.ts';
-
-const execFileAsync = promisify(execFile);
 import {
-  embedText,
-  generateGroundedAnswer,
-  generateStructuredReport,
+  resolveAiProvider,
   type AuthorizedEvidenceChunk,
-} from './src/server/gemini.ts';
+} from './src/server/aiProvider.ts';
 import {
+  getOcrEngineProfile,
   runPythonTool,
   type ContradictionRiskResult,
   type HashAndChunkResult,
@@ -108,11 +103,17 @@ async function resolveAuthorizedProject(req: AuthRequest, projectId: number) {
 
 async function startServer() {
   const app = express();
+  const aiProvider = resolveAiProvider();
   app.use(express.json({ limit: '2mb' }));
 
   // Preserve health endpoint contract
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
+  });
+
+  // Active AI provider profile (ADR-012: defaults to local Ollama qwen3.5:4b / qwen3-embedding:0.6b 1024d)
+  app.get('/api/v1/ai/profile', requireAuth, (_req: AuthRequest, res) => {
+    res.json(aiProvider.getProfile());
   });
 
   // Current authenticated user & RBAC/ABAC profile
@@ -876,13 +877,17 @@ async function startServer() {
         })
         .returning();
 
-      // 4. Generate 768-dim gemini-embedding-2 vectors & persist to pgvector
+      // 4. Generate embeddings via provider-agnostic AI runtime (ADR-012)
+      // Note: Isolated AI Studio preview DB column stores 768d vectors; target ADR-011 stores 1024d in SQLite+sqlite-vec
       let embeddedCount = 0;
       for (const ch of analysis.chunks) {
         let vec: number[] | null = null;
         try {
-          vec = await embedText(`${doc.title}\n\n${ch.content}`);
-          embeddedCount += 1;
+          const generatedVec = await aiProvider.embedText(`${doc.title}\n\n${ch.content}`);
+          if (generatedVec.length === 768) {
+            vec = generatedVec;
+            embeddedCount += 1;
+          }
         } catch (err) {
           console.error('Embedding generation skipped for chunk:', err);
         }
@@ -1247,40 +1252,51 @@ async function startServer() {
         }
         const allowedDocIds = Array.from(allowedDocsMap.keys());
 
-        // STEP 2: RETRIEVAL SECOND — pgvector cosine similarity restricted strictly to allowedDocIds
+        // STEP 2: RETRIEVAL SECOND — Vector similarity restricted strictly to allowedDocIds
         let evidenceChunks: AuthorizedEvidenceChunk[] = [];
         if (allowedDocIds.length > 0) {
           let queryVector: number[] | null = null;
           try {
-            queryVector = await embedText(question.trim());
+            queryVector = await aiProvider.embedText(question.trim());
           } catch (embedErr: any) {
             return res.status(503).json({
               error:
                 embedErr?.message ||
-                'Embedding service unavailable. Ensure GEMINI_API_KEY is configured in Settings > Secrets.',
+                'Embedding provider unavailable. Check local Ollama runtime or configured AI_PROVIDER.',
             });
           }
 
-          const distanceExpr = cosineDistance(documentChunks.embedding, queryVector);
-          const vectorHits = await db
-            .select({
-              id: documentChunks.id,
-              documentId: documentChunks.documentId,
-              versionId: documentChunks.versionId,
-              accessScope: documentChunks.accessScope,
-              content: documentChunks.content,
-              distance: distanceExpr,
-            })
-            .from(documentChunks)
-            .where(
-              and(
-                eq(documentChunks.projectId, projectId),
-                inArray(documentChunks.documentId, allowedDocIds),
-                isNotNull(documentChunks.embedding)
+          let vectorHits: Array<{
+            id: number;
+            documentId: number;
+            versionId: number;
+            accessScope: string;
+            content: string;
+            distance: unknown;
+          }> = [];
+
+          if (queryVector.length === 768) {
+            const distanceExpr = cosineDistance(documentChunks.embedding, queryVector);
+            vectorHits = await db
+              .select({
+                id: documentChunks.id,
+                documentId: documentChunks.documentId,
+                versionId: documentChunks.versionId,
+                accessScope: documentChunks.accessScope,
+                content: documentChunks.content,
+                distance: distanceExpr,
+              })
+              .from(documentChunks)
+              .where(
+                and(
+                  eq(documentChunks.projectId, projectId),
+                  inArray(documentChunks.documentId, allowedDocIds),
+                  isNotNull(documentChunks.embedding)
+                )
               )
-            )
-            .orderBy(distanceExpr)
-            .limit(6);
+              .orderBy(distanceExpr)
+              .limit(6);
+          }
 
           if (vectorHits.length > 0) {
             evidenceChunks = vectorHits.map((h) => ({
@@ -1356,8 +1372,8 @@ async function startServer() {
             })),
         });
 
-        // STEP 3: LLM THIRD — Grounded answer with gemini-4-hydrogen
-        const ragResult = await generateGroundedAnswer({
+        // STEP 3: LLM THIRD — Grounded answer via configured AI provider (ADR-012)
+        const ragResult = await aiProvider.generateGroundedAnswer({
           question: question.trim(),
           projectSummary,
           chunks: evidenceChunks,
@@ -1457,7 +1473,7 @@ async function startServer() {
         })),
       };
 
-      const generated = await generateStructuredReport({
+      const generated = await aiProvider.generateStructuredReport({
         reportType: String(reportType),
         outputFormat: String(outputFormat),
         projectName: project.name,
@@ -1895,18 +1911,11 @@ async function startServer() {
     }
   );
 
-  // GET /api/v1/ocr/profile — Inspect integrated Hybrid OCR v5.4.0 module capabilities
+  // GET /api/v1/ocr/profile — Unified Python service / tool boundary for Hybrid OCR v5.4.0 (ARC-012-03)
   app.get('/api/v1/ocr/profile', requireAuth, async (_req: AuthRequest, res) => {
     try {
-      const { stdout } = await execFileAsync(
-        'python3',
-        [
-          '-c',
-          'import json, sys; sys.path.insert(0, "src/ai"); from ocr.pdf_ocr_hybrid import get_ocr_engine_profile; print(json.dumps(get_ocr_engine_profile(), ensure_ascii=False))',
-        ],
-        { cwd: process.cwd(), timeout: 8000 }
-      );
-      res.json(JSON.parse(stdout.trim()));
+      const profile = await getOcrEngineProfile();
+      res.json(profile);
     } catch (error) {
       console.error('OCR profile check failed:', error);
       res.status(500).json({ error: 'Unable to read Hybrid OCR profile.' });
