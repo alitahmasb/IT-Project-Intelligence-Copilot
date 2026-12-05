@@ -203,6 +203,17 @@ class TestArc01101SeparateVectorStore(unittest.TestCase):
                         dimensions=1024,
                         require_sqlite_vec=True,
                     )
+            else:
+                strict_store = SqliteVecVectorStore(
+                    db_path=Path(tmpdir) / "strict.sqlite",
+                    dimensions=1024,
+                    require_sqlite_vec=True,
+                )
+                try:
+                    self.assertTrue(strict_store.sqlite_vec_loaded)
+                    self.assertEqual(strict_store.get_stats()["store_type"], "sqlite-vec")
+                finally:
+                    strict_store.close()
 
 
 class TestOcr36001HybridOcrHelpers(unittest.TestCase):

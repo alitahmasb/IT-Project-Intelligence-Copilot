@@ -7,28 +7,47 @@ on:
 
 jobs:
   frontend-and-policy-tests:
-    name: TypeScript Lint, Build & Security Policy Tests
+    name: Bun Install, TypeScript Lint, Build & Security Policy Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run build
-      - run: npx tsx --test tests/policy.test.ts
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run build
+      - run: bun run test
 
   python-conformance-tests:
-    name: Python AI, Vector Store & Fail-Closed Auth Tests
+    name: Python AI Service, Real sqlite-vec & Fail-Closed Auth Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: |
+          cache: "pip"
+          cache-dependency-path: "src/ai/requirements-ci.txt"
+      - name: Install real Python service and sqlite-vec dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip install -r src/ai/requirements-ci.txt
+      - name: Verify real sqlite-vec extension loads in SQLite
+        run: |
+          python3 -c "import sqlite3, sqlite_vec; conn = sqlite3.connect(':memory:'); conn.enable_load_extension(True); sqlite_vec.load(conn); conn.enable_load_extension(False); ver = conn.execute('SELECT vec_version()').fetchone()[0]; print('sqlite-vec loaded:', ver)"
+      - name: Verify FastAPI app imports cleanly and contains no PostgreSQL dependency
+        run: |
+          if grep -rnEi --include='*.py' 'psycopg|asyncpg|pgvector|drizzle' src/ai/; then
+            echo "ERROR: PostgreSQL/pgvector dependency found in private Python AI service!"
+            exit 1
+          fi
+          PYTHONPATH=src/ai python3 -c "import app; assert app.app is not None; print('FastAPI app import OK')"
+      - name: Compile Python modules and run conformance tests
+        run: |
           python3 -m py_compile \
             src/ai/env_loader.py \
             src/ai/service_auth.py \
@@ -37,7 +56,7 @@ jobs:
             src/ai/app.py \
             src/ai/llm_tools.py \
             src/ai/ocr/pdf_ocr_hybrid.py
-      - run: python3 -m unittest discover -s tests -v
+          python3 -m unittest discover -s tests -v
 
   dotnet-sqlserver-build:
     name: .NET 8 Authoritative API Build (SQL Server Boundary)
