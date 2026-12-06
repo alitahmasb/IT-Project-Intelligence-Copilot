@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "check": "tsc --noEmit",
-    "test": "tsx --test tests/policy.test.ts"
+    "test": "tsx --test tests/policy.test.ts tests/apiErrors.test.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

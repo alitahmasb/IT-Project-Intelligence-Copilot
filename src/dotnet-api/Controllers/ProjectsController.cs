@@ -1,4 +1,6 @@
 using System.Data;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using ProjectIntelligence.Api.Authorization;
@@ -8,31 +10,38 @@ using ProjectIntelligence.Api.Services;
 namespace ProjectIntelligence.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/v1")]
 public sealed class ProjectsController : ControllerBase
 {
     private readonly SqlServerConnectionFactory _dbFactory;
     private readonly IAuthorizationPolicyEngine _policy;
     private readonly LlmRuntimeService _llmRuntime;
+    private readonly IActionManagementService _actionManagementService;
 
     public ProjectsController(
         SqlServerConnectionFactory dbFactory,
         IAuthorizationPolicyEngine policy,
-        LlmRuntimeService llmRuntime)
+        LlmRuntimeService llmRuntime,
+        IActionManagementService actionManagementService)
     {
         _dbFactory = dbFactory;
         _policy = policy;
         _llmRuntime = llmRuntime;
+        _actionManagementService = actionManagementService;
     }
 
     private UserPrincipal ResolvePrincipal()
     {
         // Claims are populated by the configured authentication middleware (OIDC / Entra / ADFS).
-        var uid = User.FindFirst("sub")?.Value ?? User.FindFirst("user_id")?.Value ?? "";
+        var uid = User.FindFirstValue(ClaimTypes.NameIdentifier) ??
+                  User.FindFirst("sub")?.Value ??
+                  User.FindFirst("user_id")?.Value ?? "";
         var email = User.FindFirst("email")?.Value ?? "";
-        var role = User.FindFirst("role")?.Value ?? "ProjectMember";
-        var dept = User.FindFirst("department")?.Value ?? "Enterprise IT";
-        return new UserPrincipal(uid, email, role, dept, "Headquarters");
+        var role = User.FindFirst("role")?.Value ?? "";
+        var dept = User.FindFirst("department")?.Value ?? "";
+        var organization = User.FindFirst("organization")?.Value ?? "";
+        return new UserPrincipal(uid, email, role, dept, organization);
     }
 
     [HttpGet("projects")]
@@ -50,7 +59,7 @@ public sealed class ProjectsController : ControllerBase
                    p.department, p.progress_pct, p.owner_uid, p.created_at, p.updated_at,
                    CASE WHEN EXISTS (
                        SELECT 1 FROM project_members pm
-                       WHERE pm.project_id = p.id AND pm.user_uid = @ActorUid
+                       WHERE pm.project_id = p.id AND pm.user_uid = @ActorUid AND pm.is_active = 1
                    ) THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS is_member
             FROM projects p
             ORDER BY p.updated_at DESC;
@@ -91,26 +100,31 @@ public sealed class ProjectsController : ControllerBase
     public async Task<IActionResult> CreateProject([FromBody] CreateProjectRequest req, CancellationToken ct)
     {
         var actor = ResolvePrincipal();
-        if (string.IsNullOrWhiteSpace(actor.Uid)) return Unauthorized();
+        if (!Guid.TryParse(actor.Uid, out var actorUserId)) return Unauthorized();
         if (string.IsNullOrWhiteSpace(req.Name) || string.IsNullOrWhiteSpace(req.Code))
             return BadRequest(new ProblemDetails { Title = "Code and Name are required." });
 
         await using var conn = _dbFactory.CreateConnection();
         await conn.OpenAsync(ct);
+        await using var transaction = (SqlTransaction)await conn.BeginTransactionAsync(
+            IsolationLevel.Serializable, ct);
 
         await using var cmd = new SqlCommand(
             """
             INSERT INTO projects (
                 code, name, project_type, status, approval_status, source_channel,
-                access_scope, department, description, jira_keys, internal_budget, contractor_name, owner_uid
+                access_scope, department, description, jira_keys, internal_budget, contractor_name,
+                owner_uid, owner_user_id
             )
             OUTPUT INSERTED.id, INSERTED.created_at, INSERTED.updated_at
             VALUES (
                 @Code, @Name, @ProjectType, 'Active', 'PendingApproval', 'Web',
-                @AccessScope, @Department, @Description, @JiraKeys, @InternalBudget, @ContractorName, @OwnerUid
+                @AccessScope, @Department, @Description, @JiraKeys, @InternalBudget, @ContractorName,
+                @OwnerUid, @OwnerUserId
             );
             """,
-            conn);
+            conn,
+            transaction);
         cmd.Parameters.Add("@Code", SqlDbType.NVarChar, 64).Value = req.Code.Trim().ToUpperInvariant();
         cmd.Parameters.Add("@Name", SqlDbType.NVarChar, 256).Value = req.Name.Trim();
         cmd.Parameters.Add("@ProjectType", SqlDbType.NVarChar, 32).Value = req.ProjectType.ToString();
@@ -121,12 +135,40 @@ public sealed class ProjectsController : ControllerBase
         cmd.Parameters.Add("@InternalBudget", SqlDbType.NVarChar, 128).Value = req.InternalBudget ?? "";
         cmd.Parameters.Add("@ContractorName", SqlDbType.NVarChar, 256).Value = req.ContractorName ?? "";
         cmd.Parameters.Add("@OwnerUid", SqlDbType.NVarChar, 128).Value = actor.Uid;
+        cmd.Parameters.Add("@OwnerUserId", SqlDbType.UniqueIdentifier).Value = actorUserId;
 
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        await reader.ReadAsync(ct);
+        int projectId;
+        DateTime createdAt;
+        DateTime updatedAt;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct))
+                throw new InvalidOperationException("The project insert did not return its generated key.");
+            projectId = reader.GetInt32(0);
+            createdAt = reader.GetDateTime(1);
+            updatedAt = reader.GetDateTime(2);
+        }
+
+        await using (var memberCommand = new SqlCommand(
+            """
+            INSERT dbo.project_members (project_id, user_id, role_code, added_by_user_id)
+            VALUES (@ProjectId, @UserId, N'ProjectManager', @UserId);
+            INSERT dbo.project_member_history
+                (project_id, user_id, actor_user_id, event_type, role_code, note)
+            VALUES
+                (@ProjectId, @UserId, @UserId, N'Added', N'ProjectManager', N'Project creator');
+            """,
+            conn,
+            transaction))
+        {
+            memberCommand.Parameters.Add("@ProjectId", SqlDbType.Int).Value = projectId;
+            memberCommand.Parameters.Add("@UserId", SqlDbType.UniqueIdentifier).Value = actorUserId;
+            await memberCommand.ExecuteNonQueryAsync(ct);
+        }
+        await transaction.CommitAsync(ct);
 
         var response = new ProjectResponse(
-            reader.GetInt32(0),
+            projectId,
             req.Code.Trim().ToUpperInvariant(),
             req.Name.Trim(),
             req.ProjectType.ToString(),
@@ -134,8 +176,8 @@ public sealed class ProjectsController : ControllerBase
             req.AccessScope.ToString(),
             req.Department.Trim(),
             0,
-            reader.GetDateTime(1),
-            reader.GetDateTime(2)
+            createdAt,
+            updatedAt
         );
 
         return CreatedAtAction(nameof(ListProjects), new { id = response.Id }, response);
@@ -145,62 +187,34 @@ public sealed class ProjectsController : ControllerBase
     public async Task<IActionResult> UpdateActionStatus(int actionId, [FromBody] UpdateActionStatusRequest req, CancellationToken ct)
     {
         var actor = ResolvePrincipal();
-        if (string.IsNullOrWhiteSpace(actor.Uid)) return Unauthorized();
+        if (!Guid.TryParse(actor.Uid, out var actorUserId)) return Unauthorized();
 
-        await using var conn = _dbFactory.CreateConnection();
-        await conn.OpenAsync(ct);
-
-        // Authorization First: verify caller can access the parent project before modifying action state
-        await using (var authCmd = new SqlCommand(
-            """
-            SELECT p.access_scope, p.owner_uid, p.department,
-                   CASE WHEN EXISTS (
-                       SELECT 1 FROM project_members pm
-                       WHERE pm.project_id = p.id AND pm.user_uid = @ActorUid
-                   ) THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS is_member
-            FROM actions a
-            JOIN projects p ON p.id = a.project_id
-            WHERE a.id = @ActionId;
-            """,
-            conn))
+        try
         {
-            authCmd.Parameters.Add("@ActionId", SqlDbType.Int).Value = actionId;
-            authCmd.Parameters.Add("@ActorUid", SqlDbType.NVarChar, 128).Value = actor.Uid;
-            await using var authReader = await authCmd.ExecuteReaderAsync(ct);
-            if (!await authReader.ReadAsync(ct)) return NotFound();
-
-            var scope = Enum.TryParse<AccessScope>(authReader.GetString(0), out var parsed) ? parsed : AccessScope.Project;
-            if (!_policy.CanAccessScope(actor, scope, authReader.GetString(1), authReader.GetString(2), authReader.GetBoolean(3)))
-            {
-                return NotFound();
-            }
+            var action = await _actionManagementService.ChangeStatusAsync(
+                actorUserId,
+                actionId,
+                new ChangeActionStatusRequest
+                {
+                    Status = req.Status.ToString(),
+                    Note = req.Reason
+                },
+                ct);
+            if (action is null) return NotFound();
+            return Ok(new ActionResponse(
+                action.Id,
+                action.ProjectId,
+                action.Title,
+                action.Status,
+                action.AssigneeDisplayName,
+                action.DueAt?.ToString("O") ?? string.Empty,
+                action.IsAiProposal,
+                action.SourceReference));
         }
-
-        await using var cmd = new SqlCommand(
-            """
-            UPDATE actions
-            SET status = @Status, updated_at = SYSUTCDATETIME()
-            OUTPUT INSERTED.id, INSERTED.project_id, INSERTED.title, INSERTED.status,
-                   INSERTED.owner_name, INSERTED.due_date, INSERTED.is_ai_candidate, INSERTED.source_reference
-            WHERE id = @ActionId;
-            """,
-            conn);
-        cmd.Parameters.Add("@Status", SqlDbType.NVarChar, 32).Value = req.Status.ToString();
-        cmd.Parameters.Add("@ActionId", SqlDbType.Int).Value = actionId;
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct)) return NotFound();
-
-        return Ok(new ActionResponse(
-            reader.GetInt32(0),
-            reader.GetInt32(1),
-            reader.GetString(2),
-            reader.GetString(3),
-            reader.GetString(4),
-            reader.GetString(5),
-            reader.GetBoolean(6),
-            reader.GetString(7)
-        ));
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ProblemDetails { Status = 400, Title = exception.Message });
+        }
     }
 
     [HttpPost("projects/{projectId:int}/chat/queries")]
@@ -221,7 +235,7 @@ public sealed class ProjectsController : ControllerBase
             SELECT d.id, d.title, d.access_scope, d.created_by_uid, p.department,
                    CASE WHEN EXISTS (
                        SELECT 1 FROM project_members pm
-                       WHERE pm.project_id = p.id AND pm.user_uid = @ActorUid
+                       WHERE pm.project_id = p.id AND pm.user_uid = @ActorUid AND pm.is_active = 1
                    ) THEN CAST(1 AS BIT) ELSE CAST(0 AS BIT) END AS is_member
             FROM documents d
             JOIN projects p ON p.id = d.project_id

@@ -478,6 +478,13 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
 
   return (
     <div className="space-y-6">
+      <div
+        role="status"
+        className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+      >
+        {t('legacyFeaturesUnavailable')}
+      </div>
+
       {/* Project Header */}
       <div className="bg-white border border-slate-200 rounded-lg p-6">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
@@ -509,7 +516,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
             <button
               type="button"
               onClick={handleBackgroundAnalysis}
-              disabled={runningBgAi}
+              disabled
               className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <Play className="w-3.5 h-3.5" />
@@ -557,6 +564,12 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
         </div>
       </div>
 
+      <fieldset
+        disabled
+        aria-label={t('legacyFeaturesUnavailable')}
+        className="min-w-0 border-0 p-0"
+      >
+        <legend className="sr-only">{t('legacyFeaturesUnavailable')}</legend>
       {banner && (
         <div
           className={`rounded-md border px-4 py-3 text-sm flex items-center justify-between gap-4 ${
@@ -1631,6 +1644,7 @@ export function ProjectWorkspace({ data, onRefresh }: Props) {
           </div>
         </div>
       )}
+      </fieldset>
     </div>
   );
 }

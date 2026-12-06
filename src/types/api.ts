@@ -20,6 +20,22 @@ export interface UserProfile {
   organization: string;
 }
 
+export interface AuthenticatedUser {
+  id: string;
+  uid: string;
+  username: string;
+  email: string;
+  displayName: string;
+  role: UserProfile['role'];
+  department: string;
+  organization: string;
+}
+
+export interface AuthenticatedSession {
+  user: AuthenticatedUser;
+  capabilities: UserCapabilities;
+}
+
 export interface UserCapabilities {
   canReviewProjects: boolean;
 }

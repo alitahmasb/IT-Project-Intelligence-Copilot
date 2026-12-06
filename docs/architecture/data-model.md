@@ -65,6 +65,9 @@ The multiplicities show expected conceptual associations, not validated cardinal
 ## Important value sets and derived data
 
 - `Actions` statuses, exactly as specified: `Open`, `InProgress`, `Blocked`, `Delayed`, `Completed`, `Cancelled`.
+- The current SQL Server operational slice uses `projects`, `project_members`, `project_member_history`, `actions`, and `action_history`. Membership is explicit and active state is checked on every action read/write; the project creator's initial manager membership is recorded transactionally.
+- Operational action priorities are `Critical`, `High`, `Medium`, `Low` (default `Medium`). Overdue is derived from `due_date` and a non-terminal status; it is not an additional persisted status.
+- An AI proposal is an `actions` row with `is_ai_candidate = 1`, `review_status = PendingApproval`, and no assignee. Its source type/reference, evidence text, confidence and human review identity/time remain available after approval or rejection. Only an explicit human approval can assign it.
 - Risk categories: Contract, Schedule, Dependency, Resource, Knowledge, Vendor and Governance.
 - Worklist reasons: Unknown Attendees, Unknown Meeting Time, Missing Contract Data, Missing Action Owner, Data Conflict and Missing Metadata.
 - Document support: PDF, Word, Excel, PowerPoint, Email, Voice and Image. Audio file extensions explicitly listed: wav, mp3 and m4a.

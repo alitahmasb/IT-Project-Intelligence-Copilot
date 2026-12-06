@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Briefcase,
+  ClipboardList,
   FolderCog,
   FolderKanban,
   Globe,
@@ -10,32 +10,34 @@ import {
   Plus,
   Search,
   Shield,
-  Sparkles,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from './lib/firebase.ts';
-import { apiRequest } from './lib/api.ts';
-import { useLocale } from './i18n/LocaleContext.tsx';
+import { ApiRequestError, apiRequest } from './lib/api.ts';
+import { useLocale, type TranslationKey } from './i18n/LocaleContext.tsx';
 import type {
   PortfolioKpis,
   Project360Data,
   ProjectSummary,
+  AuthenticatedSession,
+  AuthenticatedUser,
   UserCapabilities,
-  UserProfile,
 } from './types/api.ts';
 import { NewProjectModal } from './components/NewProjectModal.tsx';
 import { ProjectWorkspace } from './components/ProjectWorkspace.tsx';
 import { AdminFoldersView } from './components/AdminFoldersView.tsx';
+import { ActionWorklist } from './components/ActionWorklist.tsx';
 
-type NavView = 'portfolio' | 'admin-folders' | 'project' | 'architecture';
+type NavView = 'portfolio' | 'action-worklist' | 'admin-folders' | 'project' | 'architecture';
 
 export default function App() {
   const { locale, toggleLocale, t, label } = useLocale();
 
-  const [fbUser, setFbUser] = useState<User | null>(null);
+  const [sessionUser, setSessionUser] = useState<AuthenticatedUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState('');
+  const [authError, setAuthError] = useState<TranslationKey | null>(null);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
 
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profile, setProfile] = useState<AuthenticatedUser | null>(null);
   const [capabilities, setCapabilities] = useState<UserCapabilities>({ canReviewProjects: false });
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
@@ -47,7 +49,7 @@ export default function App() {
     nearExpiryContracts: 0,
   });
 
-  const [view, setView] = useState<NavView>('portfolio');
+  const [view, setView] = useState<NavView>('action-worklist');
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [project360, setProject360] = useState<Project360Data | null>(null);
 
@@ -55,41 +57,55 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loadingPortfolio, setLoadingPortfolio] = useState(false);
   const [loadingProject, setLoadingProject] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
+  const [signInBusy, setSignInBusy] = useState(false);
+  const signInInProgress = useRef(false);
   const [globalNotice, setGlobalNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(
     null
   );
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFbUser(user);
-      setAuthReady(true);
-    });
-    return () => unsub();
+    let active = true;
+    apiRequest<AuthenticatedSession>('/api/auth/me')
+      .then((session) => {
+        if (active) {
+          setSessionUser(session.user);
+          setProfile(session.user);
+          setCapabilities(session.capabilities);
+          setView('action-worklist');
+        }
+      })
+      .catch((err) => {
+        if (active && (!(err instanceof ApiRequestError) || err.status !== 401)) {
+          setAuthError('authConnectionFailure');
+        }
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const loadPortfolio = useCallback(async () => {
     setLoadingPortfolio(true);
     try {
-      const [meRes, projRes, pendingRes] = await Promise.all([
-        apiRequest<{ user: UserProfile; capabilities?: UserCapabilities }>('/api/v1/me'),
+      const [meRes, projRes] = await Promise.all([
+        apiRequest<AuthenticatedSession>('/api/auth/me'),
         apiRequest<{ items: ProjectSummary[]; kpis: PortfolioKpis }>('/api/v1/projects'),
-        apiRequest<{ canReview: boolean; items: ProjectSummary[] }>(
-          '/api/v1/projects/pending-approvals'
-        ).catch(() => ({ canReview: false, items: [] })),
       ]);
       setProfile(meRes.user);
-      setCapabilities(meRes.capabilities ?? { canReviewProjects: pendingRes.canReview });
+      setCapabilities(meRes.capabilities);
       setProjects(projRes.items);
       setKpis(projRes.kpis);
-      setPendingCount(pendingRes.items.length);
-    } catch (err: any) {
-      setGlobalNotice({ kind: 'error', text: err.message || 'Unable to load workspace.' });
+      setPendingCount(0);
+    } catch {
+      setGlobalNotice({ kind: 'error', text: t('workspaceUnavailable') });
     } finally {
       setLoadingPortfolio(false);
     }
-  }, []);
+  }, [t]);
 
   const loadProject360 = useCallback(async (projectId: number) => {
     setLoadingProject(true);
@@ -107,40 +123,61 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (fbUser) {
-      loadPortfolio();
-    } else {
+    if (!sessionUser) {
       setProfile(null);
       setProjects([]);
       setProject360(null);
       setSelectedProjectId(null);
       setPendingCount(0);
     }
-  }, [fbUser, loadPortfolio]);
+  }, [sessionUser]);
 
-  async function handleSignIn() {
-    setAuthError('');
+  async function handleSignIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (signInInProgress.current) return;
+    signInInProgress.current = true;
+    setSignInBusy(true);
+    setAuthError(null);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
-    } catch (err: any) {
-      setAuthError(err.message || 'Sign-in failed. Please allow popups and try again.');
+      const session = await apiRequest<AuthenticatedSession>('/api/auth/local/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      });
+      setSessionUser(session.user);
+      setProfile(session.user);
+      setCapabilities(session.capabilities);
+      setPassword('');
+      setView('action-worklist');
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 401) {
+        setAuthError('authInvalidCredentials');
+      } else if (err instanceof ApiRequestError && err.status === 429) {
+        setAuthError('authRateLimited');
+      } else {
+        setAuthError('authSignInFailed');
+      }
+    } finally {
+      signInInProgress.current = false;
+      setSignInBusy(false);
     }
   }
 
   async function handleSignOut() {
-    await signOut(auth);
-  }
-
-  async function handleSeedWorkspace() {
-    setSeeding(true);
-    setGlobalNotice(null);
     try {
-      await apiRequest('/api/v1/seed', { method: 'POST' });
-      await loadPortfolio();
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+      setSessionUser(null);
+      setProfile(null);
+      setProjects([]);
+      setProject360(null);
+      setSelectedProjectId(null);
+      setView('action-worklist');
     } catch (err: any) {
-      setGlobalNotice({ kind: 'error', text: err.message || 'Unable to load sample workspace.' });
-    } finally {
-      setSeeding(false);
+      if (err instanceof ApiRequestError && err.status === 401) {
+        setSessionUser(null);
+        setProfile(null);
+      } else {
+        setGlobalNotice({ kind: 'error', text: t('authLogoutFailed') });
+      }
     }
   }
 
@@ -168,7 +205,7 @@ export default function App() {
     );
   }
 
-  if (!fbUser) {
+  if (!sessionUser) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-8 space-y-6">
@@ -193,17 +230,40 @@ export default function App() {
 
           {authError && (
             <div className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-              {authError}
+              {t(authError)}
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={handleSignIn}
-            className="w-full py-2.5 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors"
-          >
-            {t('signInButton')}
-          </button>
+          <form onSubmit={handleSignIn} className="space-y-4">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-700">{t('usernameLabel')}</span>
+              <input
+                autoComplete="username"
+                required
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-700">{t('passwordLabel')}</span>
+              <input
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-700 focus:outline-none"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={signInBusy}
+              className="w-full py-2.5 px-4 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors"
+            >
+              {signInBusy ? t('submitting') : t('signInButton')}
+            </button>
+          </form>
 
           <div className="pt-4 border-t border-slate-200 text-xs text-slate-500 leading-relaxed">
             {t('signInSecurityNote')}
@@ -234,6 +294,18 @@ export default function App() {
             >
               <FolderKanban className="w-4 h-4 shrink-0" />
               <span className="truncate">{t('navPortfolio')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('action-worklist')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                view === 'action-worklist'
+                  ? 'bg-slate-100 text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t('navActionWorklist')}</span>
             </button>
             <button
               type="button"
@@ -323,9 +395,11 @@ export default function App() {
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
             <div className="min-w-0">
               <div className="text-xs font-medium text-slate-900 truncate">
-                {profile?.displayName || fbUser.displayName || 'User'}
+                {profile?.displayName || sessionUser.displayName || 'User'}
               </div>
-              <div className="text-[11px] text-slate-500 truncate bidi-ltr">{fbUser.email}</div>
+              <div className="text-[11px] text-slate-500 truncate bidi-ltr">
+                {profile?.email || sessionUser.email || sessionUser.username}
+              </div>
             </div>
             <button
               type="button"
@@ -357,6 +431,14 @@ export default function App() {
                 <span aria-hidden="true">/</span>
                 <span className="font-medium text-slate-900 truncate">
                   {t('breadcrumbAdmin')}
+                </span>
+              </>
+            )}
+            {view === 'action-worklist' && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span className="font-medium text-slate-900 truncate">
+                  {t('breadcrumbActionWorklist')}
                 </span>
               </>
             )}
@@ -507,15 +589,6 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-center gap-3">
                       <button
                         type="button"
-                        onClick={handleSeedWorkspace}
-                        disabled={seeding}
-                        className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-md whitespace-nowrap"
-                      >
-                        <Sparkles className="w-4 h-4" />
-                        {seeding ? t('seedingButton') : t('seedButton')}
-                      </button>
-                      <button
-                        type="button"
                         onClick={() => setShowNewModal(true)}
                         className="px-4 py-2 text-sm font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
                       >
@@ -610,6 +683,8 @@ export default function App() {
           {view === 'admin-folders' && (
             <AdminFoldersView projects={projects} onProjectsChanged={loadPortfolio} />
           )}
+
+          {view === 'action-worklist' && <ActionWorklist />}
 
           {/* VIEW 3: PROJECT 360 WORKSPACE */}
           {view === 'project' && (

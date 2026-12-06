@@ -37,7 +37,11 @@ RAG must not expose unauthorized document existence, titles, counts, snippets, e
 
 ## Identity, integration and service boundaries
 
-Identity provider, authentication protocol, user provisioning and service-account strategy are not specified. Do not use real identity credentials until the owner approves them. Any Outlook, folder scan, OCR, speech, embedding, LLM or reporting service identity must be least-privilege, scoped, rotated and separated from user identity. Never put tokens in source, docs, tests, URLs or logs.
+The local .NET development slice uses SQL Server-backed users/roles, ASP.NET Core `PasswordHasher<TUser>`, and an HttpOnly cookie. The first administrator is provisioned explicitly by the interactive `--bootstrap-admin` command; it never creates a default password or elevates an existing account. Local login applies account disablement, five-failure/15-minute lockout, per-IP rate limiting, antiforgery validation, and SQL audit writes. Cookie principals are revalidated against the current SQL account and role on each authenticated request.
+
+Windows/Active Directory remains **prepared, not operational**: the API accepts only a trusted authenticated `WindowsIdentity` supplied by IIS integration, then resolves an explicit SQL Server external-identity mapping to the same internal user and role. Arbitrary identity headers are not trusted. IIS/domain testing and approved identity mappings remain deployment prerequisites.
+
+The current database schema contains users, roles, user-role assignments, external identities and authentication audit events. The existing `AuthorizationPolicyEngine` still defines the role/scope checks; an approved SQL permission matrix and role-combination semantics do not yet exist. To avoid ambiguous privilege aggregation, a session requires exactly one recognized role assignment. Department and organization values are not defaulted. Any Outlook, folder scan, OCR, speech, embedding, LLM or reporting service identity must be least-privilege, scoped, rotated and separated from user identity. Never put tokens in source, docs, tests, URLs or logs.
 
 An AI service is not a trusted authorization authority. The API/policy boundary must decide allowed scope; internal service calls must carry authenticated, auditable context or an equally approved constrained capability.
 

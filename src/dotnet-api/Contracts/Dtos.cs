@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ProjectIntelligence.Api.Contracts;
 
 public enum ProjectType { Internal, Outsourced }
@@ -41,7 +43,9 @@ public record CreateActionRequest(
     string? SourceReference
 );
 
-public record UpdateActionStatusRequest(ActionStatus Status, string? Reason = null);
+public record UpdateActionStatusRequest(
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] ActionStatus Status,
+    string? Reason = null);
 
 public record ActionResponse(
     int Id,

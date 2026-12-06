@@ -2,7 +2,10 @@
 
 ## Status
 
-The SPS specifies a .NET Core API Gateway but no API protocol, route naming, payloads, identity provider or wire compatibility. This document proposes REST/JSON as the initial client contract for review; gRPC is not required by the source. These routes, DTO names and statuses are proposals, not implemented endpoints.
+The SPS specifies a .NET Core API Gateway but no API protocol, route naming, payloads, identity provider or wire compatibility. This document proposes REST/JSON as the initial client contract for review; gRPC is not required by the source. Most routes, DTO names and statuses are proposals. The local authentication
+routes listed below are implemented by the .NET API as a development/local
+authentication slice; this does not approve an organization-wide identity
+provider or a production role/permission matrix.
 
 ## Proposed conventions
 
@@ -12,11 +15,18 @@ The SPS specifies a .NET Core API Gateway but no API protocol, route naming, pay
 - Use pagination for collections, UTC ISO-8601 timestamps, opaque stable IDs, and explicit concurrency/idempotency behavior where needed.
 - Validate authorization in API and owning service; recheck source authorization before returning RAG citations or exports.
 - Do not return secrets, raw tokens, or unauthorized resource existence in error messages.
+- Cookie-authenticated state-changing requests require the `RequestVerificationToken` header from `/api/auth/csrf`.
+- Local API sessions are SQL-backed and revalidated against current account status and the one supported role assignment on each authenticated request. No client-supplied identity or role is accepted.
 
 ## Proposed endpoints and DTOs
 
 | Method and route | Purpose | Request/response contract |
 | --- | --- | --- |
+| `GET /api/auth/csrf` | Issue antiforgery cookie and request token | `CsrfTokenDto` |
+| `POST /api/auth/local/login` | Verify local credentials and issue cookie | `LocalLoginRequest` -> `AuthenticatedSessionDto` |
+| `GET /api/auth/me` | Resolve current cookie session | `AuthenticatedSessionDto` |
+| `POST /api/auth/logout` | Expire session and audit logout | no content |
+| `POST /api/auth/windows/login` | Optional trusted IIS Windows identity mapping | `AuthenticatedSessionDto`; disabled by default |
 | `POST /api/v1/projects` | Create project | `CreateProjectRequest` -> `ProjectResponse` |
 | `GET /api/v1/projects` | List caller-visible projects | paged `ProjectSummaryResponse[]` |
 | `GET /api/v1/projects/{projectId}` | Project 360 summary | `ProjectResponse` / `Project360Response` |
@@ -24,6 +34,23 @@ The SPS specifies a .NET Core API Gateway but no API protocol, route naming, pay
 | `GET /api/v1/projects/{projectId}/actions` | List project actions | paged `ActionResponse[]` |
 | `POST /api/v1/projects/{projectId}/actions` | Create action | `CreateActionRequest` -> `ActionResponse` |
 | `PATCH /api/v1/actions/{actionId}/status` | Change action status | `UpdateActionStatusRequest` -> `ActionResponse` |
+| `GET /api/v1/action-projects` | List active operational projects for active members | `ActionProjectResponse[]` |
+| `POST /api/v1/action-projects` | Create an operational project and add its creator as `ProjectManager` | `CreateOperationalProjectRequest` -> `ActionProjectResponse` |
+| `GET /api/v1/action-projects/{projectId}/members` | List current and inactive project memberships | `ProjectMemberResponse[]` |
+| `POST /api/v1/action-projects/{projectId}/members` | Add or reactivate an enabled account (project owner only) | `AddProjectMemberRequest` -> `ProjectMemberResponse` |
+| `DELETE /api/v1/action-projects/{projectId}/members/{userId}` | Deactivate membership and preserve history | `204` |
+| `GET /api/v1/action-projects/{projectId}/actions` | List project actions with optional status, priority, owner and due-date filters | `{ items, count }` |
+| `POST /api/v1/action-projects/{projectId}/actions` | Create a manual action; optional assignee must be an active project member | `CreateManualActionRequest` -> `ManagedActionResponse` |
+| `POST /api/v1/action-projects/{projectId}/action-proposals` | Create an unassigned, pending human-review AI proposal with evidence | `CreateAiActionProposalRequest` -> `ManagedActionResponse` |
+| `GET /api/v1/actions` | List actions through active memberships with project, owner, priority, status and due-date filters | `{ items, count }` |
+| `GET /api/v1/actions/summary` | Return filtered total/new/pending/in-progress/overdue/completed counts | `ActionSummaryResponse` |
+| `GET /api/v1/actions/{actionId}` | Read an action visible through active project membership | `ManagedActionResponse` |
+| `PUT /api/v1/actions/{actionId}` | Edit a manual action and record history | `UpdateManualActionRequest` -> `ManagedActionResponse` |
+| `PATCH /api/v1/actions/{actionId}/proposal` | Edit a pending AI proposal without assigning or approving it | `UpdateAiActionProposalRequest` -> `ManagedActionResponse` |
+| `POST /api/v1/actions/{actionId}/approve` | Human-review a proposal and assign it to an active project member | `ApproveAiActionRequest` -> `ManagedActionResponse` |
+| `POST /api/v1/actions/{actionId}/reject` | Reject a proposal without deleting its evidence | `RejectAiActionRequest` -> `ManagedActionResponse` |
+| `POST /api/v1/actions/{actionId}/follow-ups` | Append a follow-up note to action history | `AddActionFollowUpRequest` -> `ActionHistoryResponse` |
+| `GET /api/v1/actions/{actionId}/history` | Read the authorized action audit history | `ActionHistoryResponse[]` |
 | `POST /api/v1/projects/{projectId}/documents` | Register/ingest document | `DocumentIngestRequest` -> `DocumentResponse` |
 | `POST /api/v1/projects/{projectId}/folder-scans` | Start manual scan | `FolderScanRequest` -> `FolderScanResponse` |
 | `GET /api/v1/folder-scans/{scanId}` | Inspect scan status | `FolderScanResponse` |
@@ -40,6 +67,10 @@ The SPS specifies a .NET Core API Gateway but no API protocol, route naming, pay
 - `AssignProjectMemberRequest`: `userId`, `roleId`; actor identity is not client-selected. Assignment authority must be approved.
 - `CreateActionRequest`: `title`, `description`, optional `ownerId`, optional `dueAt`, `sourceReference`; project comes from route.
 - `UpdateActionStatusRequest`: `status`, optional `reason`; allowed transitions require business rules.
+- Operational actions use `Open`, `InProgress`, `Blocked`, `Delayed`, `Completed`, or `Cancelled`; priorities are `Critical`, `High`, `Medium`, or `Low` (default `Medium`). Overdue is derived from the due date and is not a stored status.
+- AI-derived actions remain unassigned with `PendingApproval` until a `ProjectManager` explicitly approves them and selects an active project member. Source type, source reference, evidence text, confidence and review state are retained.
+- Action reads and mutations require active project membership. Action management is limited to the project owner, action creator or assigned member; AI proposal review requires the `ProjectManager` membership role. System-wide account roles do not bypass project membership.
+- `POST /api/v1/action-projects` creates an approved operational project and explicitly inserts the creator's initial `ProjectManager` membership in the same SQL transaction. This is separate from the existing project-proposal workflow at `POST /api/v1/projects`, which remains pending expert review.
 - `DocumentIngestRequest`: source metadata and an approved upload/reference mechanism; never accept a client-asserted permission scope as authoritative.
 - `FolderScanRequest`: approved folder reference and scan options; credentials are provisioned out-of-band and never sent in request body.
 - `ChatQueryRequest`: `question` and optional explicitly permitted query context; caller identity and access scope come from server-side policy.
@@ -56,7 +87,7 @@ The exact role-to-action mapping is unresolved; enforce policy gates as follows:
 | Project list/read | Only projects visible under Personal/Project/Department/Organization/System policy. |
 | Project create/update | Authenticated actor plus approved create/update capability; validate requested scope server-side. |
 | Member assignment | Approved project membership administration policy; cannot assign a role beyond actor's authority. |
-| Action read/write | Access to the owning project/action and operation-specific permission; verify ownership/transition rules once approved. |
+| Action read/write | Active project membership, plus project-owner/action-creator/assignee checks for mutations; proposal approval requires `ProjectManager`. |
 | Document ingest/read | Access to project and document operation; scan and ingestion act under an approved service identity and scope. |
 | Chat/RAG | Resolve current policy first; send only authorized candidates to retrieval; revalidate every citation before response. |
 | Worklist read/resolve | Access to both work item and its protected source; resolution requires authorized reviewer capability. |

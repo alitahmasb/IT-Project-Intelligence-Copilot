@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Check,
   Cpu,
@@ -38,7 +38,7 @@ export function AdminFoldersView({ projects, onProjectsChanged }: Props) {
   const [ocrProfile, setOcrProfile] = useState<OcrEngineProfile | null>(null);
 
   const [selectedRootId, setSelectedRootId] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [banner, setBanner] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   // Add Root Form
@@ -85,10 +85,6 @@ export function AdminFoldersView({ projects, onProjectsChanged }: Props) {
       setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    loadAll();
-  }, [loadAll]);
 
   async function handleAddRoot(e: FormEvent) {
     e.preventDefault();
@@ -310,6 +306,18 @@ export function AdminFoldersView({ projects, onProjectsChanged }: Props) {
 
   return (
     <div className="space-y-6">
+      <div
+        role="status"
+        className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+      >
+        {t('legacyFeaturesUnavailable')}
+      </div>
+      <fieldset
+        disabled
+        aria-label={t('legacyFeaturesUnavailable')}
+        className="min-w-0 border-0 p-0"
+      >
+        <legend className="sr-only">{t('legacyFeaturesUnavailable')}</legend>
       <div className="bg-white border border-slate-200 rounded-lg p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -823,6 +831,7 @@ export function AdminFoldersView({ projects, onProjectsChanged }: Props) {
           </div>
         )}
       </div>
+      </fieldset>
     </div>
   );
 }
