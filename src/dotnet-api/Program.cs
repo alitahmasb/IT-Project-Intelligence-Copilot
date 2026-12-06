@@ -110,6 +110,7 @@ else
 builder.Services.AddSingleton(new SqlServerConnectionFactory(connectionString));
 builder.Services.AddSingleton<IAuthorizationPolicyEngine, AuthorizationPolicyEngine>();
 builder.Services.AddSingleton<IActionManagementService, ActionManagementService>();
+builder.Services.AddSingleton<IManagementReportingService, ManagementReportingService>();
 builder.Services.AddSingleton<AuthenticationStore>();
 builder.Services.AddScoped<CookiePrincipalValidationEvents>();
 builder.Services.AddSingleton<InitialAdministratorBootstrapper>();

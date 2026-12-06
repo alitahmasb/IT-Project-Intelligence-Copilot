@@ -72,6 +72,13 @@ Items are implementation-ready at the contract and behavior level; unresolved pl
 
 - **STORY-11.1 — Generate report types:** Executive, Project Health, Contract, Risk, Delay, Meeting and Comparative Analysis. **AC:** as-of timestamp, authorized source set and citations; formulas versioned. **Depends:** relevant modules and approved definitions.
 
+**Current implementation slice:** the Management Dashboard and an on-demand,
+printable per-project report are implemented for SQL Server project, action,
+and action-history records. Meeting, decision, risk, dependency, and document
+sources are not present in the current operational schema and are identified
+as unavailable in the report. This slice does not complete STORY-11.1's
+remaining report types, source integrations, or formula/citation requirements.
+
 ## EPIC-12 — Presentation Generator (SUB-12)
 
 - **STORY-12.1 — Export documents and diagrams:** Word, PDF, Excel, PowerPoint, Architecture Diagram, Flow Diagram, Blueprint, Dashboard, Executive Summary, Comparative Report, Diagram and Timeline. **AC:** output status/format accurate; source and access scope retained. **Depends:** 11.1, output-template/security decisions.

@@ -25,8 +25,17 @@ import { NewProjectModal } from './components/NewProjectModal.tsx';
 import { ProjectWorkspace } from './components/ProjectWorkspace.tsx';
 import { AdminFoldersView } from './components/AdminFoldersView.tsx';
 import { ActionWorklist } from './components/ActionWorklist.tsx';
+import { ManagementDashboard } from './components/ManagementDashboard.tsx';
+import { InstantProjectReport } from './components/InstantProjectReport.tsx';
 
-type NavView = 'portfolio' | 'action-worklist' | 'admin-folders' | 'project' | 'architecture';
+type NavView =
+  | 'portfolio'
+  | 'management-dashboard'
+  | 'instant-report'
+  | 'action-worklist'
+  | 'admin-folders'
+  | 'project'
+  | 'architecture';
 
 export default function App() {
   const { locale, toggleLocale, t, label } = useLocale();
@@ -274,15 +283,39 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex bg-slate-50 text-slate-900 print:block">
       {/* Navigation Sidebar */}
-      <aside className="w-64 shrink-0 bg-white border-e border-slate-200 flex flex-col justify-between">
+      <aside className="w-64 shrink-0 bg-white border-e border-slate-200 flex flex-col justify-between print:hidden">
         <div className="p-5 space-y-6">
           <div className="text-base font-bold tracking-tight text-slate-900 truncate">
             {t('brandShort')}
           </div>
 
           <nav className="space-y-1">
+            <button
+              type="button"
+              onClick={() => setView('management-dashboard')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                view === 'management-dashboard'
+                  ? 'bg-slate-100 text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <FolderKanban className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t('navManagementDashboard')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('instant-report')}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                view === 'instant-report'
+                  ? 'bg-slate-100 text-slate-900'
+                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Briefcase className="w-4 h-4 shrink-0" />
+              <span className="truncate">{t('navInstantReport')}</span>
+            </button>
             <button
               type="button"
               onClick={() => setView('portfolio')}
@@ -417,7 +450,7 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-6 shrink-0">
+        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between gap-6 shrink-0 print:hidden">
           <div className="flex items-center gap-2 text-sm text-slate-600 min-w-0 truncate">
             <button
               type="button"
@@ -431,6 +464,22 @@ export default function App() {
                 <span aria-hidden="true">/</span>
                 <span className="font-medium text-slate-900 truncate">
                   {t('breadcrumbAdmin')}
+                </span>
+              </>
+            )}
+            {view === 'management-dashboard' && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span className="font-medium text-slate-900 truncate">
+                  {t('navManagementDashboard')}
+                </span>
+              </>
+            )}
+            {view === 'instant-report' && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span className="font-medium text-slate-900 truncate">
+                  {t('navInstantReport')}
                 </span>
               </>
             )}
@@ -481,7 +530,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6 print:max-w-none print:p-0">
           {globalNotice && (
             <div
               className={`rounded-md border px-4 py-3 text-sm flex items-center justify-between gap-4 ${
@@ -678,6 +727,15 @@ export default function App() {
               </div>
             </div>
           )}
+
+          {view === 'management-dashboard' && (
+            <ManagementDashboard
+              onOpenProject={loadProject360}
+              onOpenReport={() => setView('instant-report')}
+            />
+          )}
+
+          {view === 'instant-report' && <InstantProjectReport />}
 
           {/* VIEW 2: ADMIN LOCAL FOLDERS, MAPPING & EXPERT APPROVAL */}
           {view === 'admin-folders' && (

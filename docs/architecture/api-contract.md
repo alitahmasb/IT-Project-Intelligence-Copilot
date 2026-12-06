@@ -27,6 +27,8 @@ provider or a production role/permission matrix.
 | `GET /api/auth/me` | Resolve current cookie session | `AuthenticatedSessionDto` |
 | `POST /api/auth/logout` | Expire session and audit logout | no content |
 | `POST /api/auth/windows/login` | Optional trusted IIS Windows identity mapping | `AuthenticatedSessionDto`; disabled by default |
+| `GET /api/v1/management-dashboard` | Return server-aggregated metrics for currently authorized project memberships | `ManagementDashboardResponse` |
+| `GET /api/v1/projects/{projectId}/instant-report` | Build an on-demand report from one currently authorized project | `InstantProjectReportResponse`; inaccessible projects return `404` |
 | `POST /api/v1/projects` | Create project | `CreateProjectRequest` -> `ProjectResponse` |
 | `GET /api/v1/projects` | List caller-visible projects | paged `ProjectSummaryResponse[]` |
 | `GET /api/v1/projects/{projectId}` | Project 360 summary | `ProjectResponse` / `Project360Response` |
@@ -59,6 +61,27 @@ provider or a production role/permission matrix.
 | `POST /api/v1/worklist/{itemId}/resolve` | Resolve work item | `ResolveWorklistItemRequest` -> `WorklistItemResponse` |
 | `POST /api/v1/projects/{projectId}/reports` | Request report generation | `CreateReportRequest` -> `ReportResponse` |
 | `GET /api/v1/reports/{reportId}` | Read report metadata/status | `ReportResponse` |
+
+### Management dashboard and instant project report
+
+The current .NET 8 implementation reads the operational `projects`,
+`project_members`, `actions`, `action_history`, and `AppUsers` tables in SQL
+Server. Both endpoints require cookie authentication. The API filters to active
+project memberships and applies the project scope policy before returning
+project data; action counts are aggregated in SQL Server, project status counts
+are derived server-side from the authorized project list, and dashboard action
+detail lists are bounded. The instant report is generated on demand and is not
+stored as a report artifact.
+
+The report includes the project status/progress, server-side action counts,
+persisted action ownership and due dates, completion dates derived from action
+history, action history/follow-ups, and recorded action source references.
+Meeting, decision, risk, dependency, and document tables are not present in the
+current operational schema, so those sections are marked unavailable; the
+client must display “داده‌ای ثبت نشده است” in Persian (or its English locale
+equivalent), not infer or fabricate content. The report page supports browser
+printing and Save as PDF; a generated PDF file is not produced by the API.
+These endpoints do not require a schema migration.
 
 ## DTO fields (proposed minimum)
 
